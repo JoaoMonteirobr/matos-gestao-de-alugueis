@@ -256,3 +256,49 @@ test('falha opcional no bundle React preserva cartões HTML e ações', async ({
   await expect(page.locator('#modal.matos-portfolio-dialog')).toBeVisible();
   await page.locator('#cancelmodal').click();
 });
+
+
+test('inatividade de 30 minutos exige confirmação e encerra após 60 segundos', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-11-29T18:00:00-05:00') });
+  await openAccount(page, 'admin', true);
+  const warning = page.locator('#session_warning');
+  const clock = page.locator('#session_clock');
+  await expect(clock).toBeVisible();
+  await page.clock.fastForward(29 * 60 * 1000);
+  await expect(warning).toHaveCount(0);
+  await page.clock.fastForward(60 * 1000);
+  await expect(warning).toBeVisible();
+  await expect(warning).toContainText('Ainda tem alguém aí?');
+  await expect(page.locator('#session_warning_count')).toHaveText(/00:59|01:00/);
+  await page.keyboard.press('Escape');
+  await expect(warning).toBeVisible();
+  await page.locator('#session_warning_continue').click();
+  await expect(warning).toHaveCount(0);
+  await expect(page.locator('#notify_bell')).toBeVisible();
+  await expect(clock).toHaveText(/29:59|30:00/);
+  await page.clock.fastForward(30 * 60 * 1000);
+  await expect(warning).toBeVisible();
+  await page.clock.fastForward(61 * 1000);
+  await expect(warning).toHaveCount(0);
+  await expect(page.locator('#senha')).toBeVisible();
+  await expect(page.locator('#msg')).toContainText('encerrada por inatividade');
+  expect(await page.evaluate(() => localStorage.getItem('matos_session'))).toBeNull();
+});
+
+test('atividade real reinicia a contagem; navegação programática não reinicia', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-11-29T18:00:00-05:00') });
+  await openAccount(page, 'proprietario_consulta');
+  await page.clock.fastForward(25 * 60 * 1000);
+  await page.locator('#notify_bell').click();
+  await page.locator('#notify_bell').click();
+  await expect(page.locator('#session_clock')).toHaveText(/29:59|30:00/);
+  const stamp = await page.evaluate(() => localStorage.getItem('matos_session_activity_at'));
+  await page.clock.fastForward(29 * 60 * 1000);
+  await page.evaluate(() => window.goQuick('Relatórios'));
+  await expect(page.locator('#session_warning')).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('matos_session_activity_at'))).toBe(stamp);
+  await page.clock.fastForward(60 * 1000);
+  await expect(page.locator('#session_warning')).toBeVisible();
+  await page.locator('#session_warning_exit').click();
+  await expect(page.locator('#senha')).toBeVisible();
+});
