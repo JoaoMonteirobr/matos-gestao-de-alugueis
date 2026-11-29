@@ -11,8 +11,9 @@ Sistema web para administrar imóveis, proprietários, inquilinos, contratos, co
 - Código-fonte e histórico: GitHub, branch `main`.
 - Hospedagem e publicação: Vercel, projeto `gestao-alugueis-jp`.
 - Banco de dados e armazenamento privado: Supabase.
-- Segunda hospedagem opcional: [configuração da Cloudflare Pages](docs/CLOUDFLARE.md).
+- Segunda hospedagem de produção: [Cloudflare Workers](docs/CLOUDFLARE.md), com o mesmo código da branch `main`.
+- URL Cloudflare: https://matos-gestao-de-alugueis.joao-monteiro-0fb.workers.dev
 - Validação: workflow `Quality` (testes, análise estática e E2E).
-- Após alterações na `main`, conferir o deployment de produção na Vercel e o funcionamento do domínio principal.
+- Após alterações na `main`, conferir os deployments e o funcionamento das duas hospedagens. Não considerar uma alteração publicada nas duas antes de verificar ambas.
 
 A renomeação do repositório não altera o domínio público, os dados, os pagamentos ou as permissões de acesso.

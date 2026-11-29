@@ -45,4 +45,4 @@ for (const asset of assets) {
   await copyFile(path.join(root, asset), destination);
 }
 await copyFile(path.join(root, 'cloudflare/_headers'), path.join(output, '_headers'));
-console.log(`Cloudflare Pages: ${assets.length} arquivos públicos preparados em dist/.`);
+console.log(`Cloudflare: ${assets.length} arquivos públicos preparados em dist/.`);

@@ -1,6 +1,6 @@
-# Segunda hospedagem na Cloudflare Pages
+# Publicação paralela na Cloudflare Workers e Vercel
 
-O Matos pode publicar o mesmo frontend estático na Vercel e na Cloudflare Pages.
+O Matos publica o mesmo frontend estático na Vercel e na Cloudflare Workers. A branch de produção das duas deve ser `main`. O arquivo `wrangler.json` fixa o nome do Worker e limita a publicação a `dist/`.
 As duas hospedagens usam o Supabase existente: cadastros, pagamentos e arquivos
 continuam compartilhados. Esta configuração não cria um backup independente do banco.
 
@@ -17,28 +17,34 @@ Ao adicionar um asset de execução, inclua-o nessa lista pelo fluxo de Issue/PR
 O build verifica os assets referenciados pelo HTML e os ícones do manifesto.
 As bibliotecas PDF e o service worker também fazem parte do pacote público.
 
-## Campos do projeto Pages
+## Campos do Worker em Settings > Builds
 
 | Campo | Valor |
 | --- | --- |
+| Worker existente | `matos-gestao-de-alugueis` |
 | Repositório | `JoaoMonteirobr/matos-gestao-de-alugueis` |
-| Branch de produção | `main`, após a validação do PR |
-| Framework preset | `None` |
+| Branch de produção | `main` |
+| Root directory | raiz do repositório |
 | Build command | `npm run build:cloudflare` |
-| Build output directory | `dist` |
-| Root directory | raiz do repositório, deixar em branco |
-| `NODE_VERSION` | `22` |
-| `SKIP_DEPENDENCY_INSTALL` | `1` |
+| Deploy command | `npx wrangler deploy` |
+| URL de produção | `https://matos-gestao-de-alugueis.joao-monteiro-0fb.workers.dev` |
 
-O build não precisa das dependências de desenvolvimento. Não informe comando de
-deploy de Workers: esta configuração é de **Pages**. Para upload manual, envie
-somente `dist/` depois do build. Mantenha o projeto, domínio e configurações da
-Vercel. Não altere nameservers nem DNS para usar o endereço `pages.dev` atribuído.
+A integração Git do Worker deve estar ativa e autorizada para o repositório.
+A cada push na main, o Workers Builds executa o build e o deploy.
+A Vercel mantém seu projeto e domínio existentes. Não configure deploy na raiz:
+o Wrangler publica exclusivamente `dist/`. O build customizado do Wrangler
+também prepara os assets em uma execução local de `wrangler deploy`, mas não
+substitui a configuração de build do painel Cloudflare. Não crie outro Worker,
+não altere DNS e não duplique o banco de dados.
+
+A configuração do painel e a publicação precisam ser verificadas por um
+operador autenticado na Cloudflare; a presença de `wrangler.json` por si só
+não comprova a ativação dos builds automáticos.
 
 ## Integrações depois de confirmar o domínio
 
 O domínio definitivo só deve ser registrado após aparecer na conta Cloudflare.
-Não autorize `*.pages.dev`, que também incluiria projetos de outras pessoas.
+Não autorize `*.workers.dev` nem `*.pages.dev`, que incluiriam projetos de outras pessoas.
 
 1. Acrescente a **origem HTTPS exata**, sem caminho ou barra final, a
    `ALLOWED_ORIGINS` nas Edge Functions do Supabase. Preserve todos os valores
@@ -67,8 +73,7 @@ Não autorize `*.pages.dev`, que também incluiria projetos de outras pessoas.
 - Na Cloudflare, confirme HTTPS, carregamento em desktop/mobile e ausência de
   erros de script ou CORS. Verifique login, perfis, dashboard e relatórios PDF.
 - Confirme que `/supabase/config.toml`, migrations, testes e `package.json` não
-  retornam seu conteúdo original. Pages pode retornar o HTML da aplicação como
-  fallback; isso não significa que esses arquivos estão publicados.
+  retornam seu conteúdo original. O Worker está configurado para retornar 404 para arquivos que não existem.
 - Confira cadastro/consulta conforme o perfil, anexos privados e notificações.
   Não crie pagamentos reais ou outros dados operacionais só para testar.
 - Verifique que a Vercel continua acessível pelo endereço anterior.
@@ -79,6 +84,7 @@ publicação ou validação.
 
 ## Referências
 
-- https://developers.cloudflare.com/pages/configuration/build-configuration/
-- https://developers.cloudflare.com/pages/configuration/headers/
+- https://developers.cloudflare.com/workers/ci-cd/builds/configuration/
+- https://developers.cloudflare.com/workers/static-assets/binding/
+- https://developers.cloudflare.com/workers/static-assets/headers/
 - https://supabase.com/docs/guides/auth/redirect-urls
