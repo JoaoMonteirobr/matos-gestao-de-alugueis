@@ -256,3 +256,33 @@ test('falha opcional no bundle React preserva cartões HTML e ações', async ({
   await expect(page.locator('#modal.matos-portfolio-dialog')).toBeVisible();
   await page.locator('#cancelmodal').click();
 });
+
+
+test('sessão ativa reinicia a contagem e permite continuar após o aviso', async ({ page }) => {
+  await page.clock.install();
+  await openAccount(page, 'admin', true);
+  await page.clock.fastForward(29 * 60 * 1000);
+  await expect(page.locator('#matos_session_warning')).toHaveCount(0);
+  await page.keyboard.press('Shift');
+  await page.clock.fastForward(29 * 60 * 1000);
+  await expect(page.locator('#matos_session_warning')).toHaveCount(0);
+  await page.clock.fastForward(60 * 1000);
+  await expect(page.locator('#matos_session_warning')).toBeVisible();
+  await expect(page.locator('#matos_session_warning_clock')).toHaveText('01:00');
+  await page.locator('#matos_session_continue').click();
+  await expect(page.locator('#matos_session_warning')).toHaveCount(0);
+  await expect(page.locator('#notify_bell')).toBeVisible();
+  await page.clock.fastForward(29 * 60 * 1000);
+  await expect(page.locator('#matos_session_warning')).toHaveCount(0);
+});
+
+test('sessão encerra quando não há confirmação dentro de um minuto', async ({ page }) => {
+  await page.clock.install();
+  await openAccount(page, 'admin');
+  await page.clock.fastForward(30 * 60 * 1000);
+  await expect(page.locator('#matos_session_warning')).toBeVisible();
+  await page.clock.fastForward(60 * 1000);
+  await expect(page.locator('#signin')).toBeVisible();
+  await expect(page.locator('#msg')).toContainText('inatividade');
+  expect(await page.evaluate(() => localStorage.getItem('matos_session'))).toBeNull();
+});
