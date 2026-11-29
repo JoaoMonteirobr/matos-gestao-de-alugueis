@@ -84,6 +84,7 @@ window.login=function(){
  E('senha').onkeydown=E('email').onkeydown=function(e){if(e.key==='Enter')signin()};
  E('eye').onclick=function(){var p=E('senha');p.type=p.type==='password'?'text':'password'};
  E('signin').onclick=signin;E('recover').onclick=recover;
+ try{var logoutNotice=sessionStorage.getItem('matos_logout_notice');if(logoutNotice){sessionStorage.removeItem('matos_logout_notice');E('msg').textContent=logoutNotice;E('msg').className='notice';open()}}catch(e){}
  animateLogin(E('led_dots'));
 };
 function animateLogin(cv){

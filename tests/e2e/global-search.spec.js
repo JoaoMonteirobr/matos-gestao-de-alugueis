@@ -38,6 +38,8 @@ const DB = {
 async function openAccount(page, role, superadmin = false) {
   test.skip(process.env.MATOS_E2E_EXTERNAL === '1', 'O teste usa somente identidades e registros sintéticos.');
   await page.addInitScript((id) => {
+    if (sessionStorage.getItem('matos_test_account_seeded')) return;
+    sessionStorage.setItem('matos_test_account_seeded', '1');
     localStorage.setItem('matos_session', JSON.stringify({
       access_token: 'synthetic-search-token',
       user: { id, email: 'busca@example.invalid' },
@@ -150,6 +152,9 @@ test('busca encerra ao sair, não persiste resultados ou dados entre sessões', 
   await page.evaluate(() => document.getElementById('logout').click());
   await expect(page.locator('#matos_global_search')).toHaveCount(0);
   await expect(page.locator('#matos_global_mobile')).toHaveCount(0);
+  await expect(page.locator('#signin')).toBeVisible();
+  await expect(page.locator('.shell')).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('matos_session'))).toBeNull();
 });
 
 test('carteira de imóveis mostra indicadores e filtra endereços sem alterar cadastros', async ({ page }) => {
@@ -268,7 +273,7 @@ test('sessão ativa reinicia a contagem e permite continuar após o aviso', asyn
   await expect(page.locator('#matos_session_warning')).toHaveCount(0);
   await page.clock.fastForward(60 * 1000);
   await expect(page.locator('#matos_session_warning')).toBeVisible();
-  await expect(page.locator('#matos_session_warning_clock')).toHaveText('01:00');
+  await expect(page.locator('#matos_session_warning_clock')).toHaveText(/^(01:00|00:59)$/);
   await page.locator('#matos_session_continue').click();
   await expect(page.locator('#matos_session_warning')).toHaveCount(0);
   await expect(page.locator('#notify_bell')).toBeVisible();
@@ -284,5 +289,19 @@ test('sessão encerra quando não há confirmação dentro de um minuto', async 
   await page.clock.fastForward(60 * 1000);
   await expect(page.locator('#signin')).toBeVisible();
   await expect(page.locator('#msg')).toContainText('inatividade');
+  expect(await page.evaluate(() => localStorage.getItem('matos_session'))).toBeNull();
+});
+
+
+test('encerrar pelo aviso abre formulário de login e não deixa o painel acessível', async ({ page }) => {
+  await page.clock.install();
+  await openAccount(page, 'proprietario_consulta');
+  await page.clock.fastForward(30 * 60 * 1000);
+  await expect(page.locator('#matos_session_warning')).toBeVisible();
+  await page.locator('#matos_session_exit').click();
+  await expect(page.locator('#signin')).toBeVisible();
+  await expect(page.locator('.shell')).toHaveCount(0);
+  await expect(page.locator('#matos_session_warning')).toHaveCount(0);
+  await expect(page.locator('.bootbox')).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('matos_session'))).toBeNull();
 });

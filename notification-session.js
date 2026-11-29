@@ -3,11 +3,13 @@
 var ROUTE_KEY='matos_current_page';
 var ACTIVITY_KEY='matos_session_activity_v2';
 var SESSION_LIMIT_MS=30*60*1000,GRACE_MS=60*1000;
-var lastActivity=0,lastWrite=0,warning=null,focusBeforeWarning=null,expiring=false;
+var lastActivity=0,warning=null,focusBeforeWarning=null,expiring=false,refreshPending=null;
+var LOGOUT_NOTICE_KEY='matos_logout_notice';
+var INACTIVITY_NOTICE='Sua sessão foi encerrada por inatividade. Entre novamente para continuar.';
 var bellPoll=null,timerTick=null,documentBound=false,bellRefreshGeneration=0;
 function routeFromUrl(){try{return new URLSearchParams(location.search).get('pagina')||''}catch(e){return ''}}
 function storedPage(){try{return sessionStorage.getItem(ROUTE_KEY)||''}catch(e){return ''}}
-function rememberPage(){try{if(page)sessionStorage.setItem(ROUTE_KEY,page)}catch(e){}}
+function rememberPage(){try{if(!expiring&&session&&page)sessionStorage.setItem(ROUTE_KEY,page)}catch(e){}}
 var incoming=routeFromUrl();if(incoming){page=incoming;try{sessionStorage.setItem(ROUTE_KEY,incoming);history.replaceState(null,'',location.pathname+location.hash)}catch(e){}}else{var saved=storedPage();if(saved)page=saved}
 function categoryLabel(t){var m={login:'Login',cobranca_atrasada:'Aluguel em atraso',cobranca_vencendo:'Conta a vencer',contrato_vencendo:'Contrato a vencer',contrato_vencido:'Contrato vencido',documento_vencendo:'Documento a vencer'};return m[t]||'Alerta'}
 function bellMarkup(){return '<div class="notify-wrap" id="notify_wrap"><button class="notify-bell" id="notify_bell" type="button" aria-label="Notificações" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path><path d="M10 21h4"></path></svg><span class="notify-count" id="notify_count" hidden>0</span></button><div class="notify-panel" id="notify_panel" hidden><div class="notify-head"><strong>Notificações</strong><button type="button" id="notify_all">Ver todas</button></div><div class="notify-list" id="notify_list"><div class="notify-empty">Carregando notificações...</div></div><div class="notify-footer" id="notify_config_footer"><button type="button" id="notify_push">Configurar notificações no celular</button></div></div></div>'}
@@ -26,22 +28,20 @@ function readActivity(){
   try{var value=Number(localStorage.getItem(ACTIVITY_KEY)||0);if(value>0&&Number.isFinite(value))lastActivity=value}catch(e){}
   return lastActivity
 }
-function recordActivity(now,force){
+function recordActivity(now){
   lastActivity=now;
-  if(force||now-lastWrite>=1000){
-    try{localStorage.setItem(ACTIVITY_KEY,String(now))}catch(e){}
-    lastWrite=now
-  }
+  try{localStorage.setItem(ACTIVITY_KEY,String(now))}catch(e){}
 }
 function initialActivity(){
   if(readActivity())return lastActivity;
   var previous=0;
   try{previous=Number(sessionStorage.getItem('matos_last_activity')||0)}catch(e){}
-  recordActivity(previous>0&&previous<=Date.now()?previous:Date.now(),true);
+  recordActivity(previous>0&&previous<=Date.now()?previous:Date.now());
+  try{localStorage.removeItem('matos_session_started_at');sessionStorage.removeItem('matos_last_activity')}catch(e){}
   return lastActivity
 }
 function clearActivity(){
-  lastActivity=0;lastWrite=0;
+  lastActivity=0;
   try{localStorage.removeItem(ACTIVITY_KEY);localStorage.removeItem('matos_session_started_at');sessionStorage.removeItem('matos_last_activity')}catch(e){}
 }
 function formatRemaining(ms){var sec=Math.max(0,Math.ceil(ms/1000)),m=Math.floor(sec/60),s=sec%60;return String(m).padStart(2,'0')+':'+String(s).padStart(2,'0')}
@@ -65,27 +65,88 @@ function showWarning(){
     if(!session||!session.access_token)return;
     var now=Date.now(),elapsed=now-initialActivity();
     if(elapsed>=SESSION_LIMIT_MS+GRACE_MS){expireSession();return}
-    recordActivity(now,true);closeWarning(true);updateSessionClock()
+    recordActivity(now);closeWarning(true);updateSessionClock()
   };
-  E('matos_session_exit').onclick=expireSession;
+  E('matos_session_exit').onclick=function(){endSession('')};
   warning.showModal();E('matos_session_continue').focus()
 }
 function stopSessionTimer(){
   if(timerTick){clearInterval(timerTick);timerTick=null}
   if(bellPoll){clearInterval(bellPoll);bellPoll=null}
-  closeWarning(false)
+  bellRefreshGeneration++;closeWarning(false)
 }
-function expireSession(){
-  if(!session||expiring)return;
+function setLogoutNotice(message){
+  try{sessionStorage.setItem(LOGOUT_NOTICE_KEY,message||'Sessão encerrada. Entre novamente para continuar.');sessionStorage.removeItem(ROUTE_KEY)}catch(e){}
+}
+function endSession(message,external){
+  if(expiring)return;
   expiring=true;
-  saveSession(null);session=null;currentRole='visitante';currentProfile=null;matosIsSuperAdmin=false;
-  render();expiring=false;
-  var m=E('msg');if(m)m.innerHTML='<div class="notice">Sua sessão foi encerrada por inatividade. Entre novamente para continuar.</div>'
+  stopSessionTimer();
+  var token=session&&session.access_token;
+  if(window.MatosGlobalSearch)window.MatosGlobalSearch.close();
+  try{saveSession(null)}catch(e){try{localStorage.removeItem('matos_session')}catch(_){}}
+  clearActivity();
+  session=null;currentRole='visitante';currentProfile=null;matosIsSuperAdmin=false;cache={};page='Dashboard';
+  setLogoutNotice(message);
+  // Revogue apenas a sessão deste navegador, sem bloquear a saída local.
+  if(token&&!external){
+    try{fetch(SUPA_URL+'/auth/v1/logout?scope=local',{method:'POST',headers:authHeaders(token),keepalive:true}).catch(function(){})}catch(e){}
+  }
+  // A navegação destrói as operações antigas do painel, inclusive requisições pendentes.
+  APP.innerHTML='<div class="boot"><div class="bootbox"><strong>Encerrando sessão...</strong></div></div>';
+  try{history.replaceState(null,'',location.pathname)}catch(e){}
+  location.reload()
+}
+function expireSession(){endSession(INACTIVITY_NOTICE)}
+window.MatosSession={logout:endSession,isEnding:function(){return expiring}};
+function storedSession(){
+  try{return JSON.parse(localStorage.getItem('matos_session')||'null')}catch(e){return null}
+}
+function needsRefresh(s){
+  return !!(s&&s.refresh_token&&Number(s.expires_at)>0&&Number(s.expires_at)*1000-Date.now()<=120000)
+}
+async function refreshSavedSession(candidate){
+  if(!needsRefresh(candidate))return candidate;
+  async function refresh(){
+    var current=storedSession();
+    if(!current||!current.access_token||expiring)return null;
+    if(candidate.user&&current.user&&candidate.user.id!==current.user.id)return null;
+    if(Date.now()-initialActivity()>=SESSION_LIMIT_MS+GRACE_MS)return null;
+    if(!needsRefresh(current))return current;
+    var response=await fetch(SUPA_URL+'/auth/v1/token?grant_type=refresh_token',{method:'POST',headers:authHeaders(),body:JSON.stringify({refresh_token:current.refresh_token})});
+    var data=await response.json();
+    if(!response.ok||!data.access_token||!data.refresh_token){
+      var error=new Error('Não foi possível renovar a autenticação.');
+      error.status=response.status;throw error
+    }
+    var latest=storedSession();
+    if(expiring||!latest||latest.refresh_token!==current.refresh_token)return latest||null;
+    if(Date.now()-initialActivity()>=SESSION_LIMIT_MS+GRACE_MS)return null;
+    var next=Object.assign({},current,data,{user:data.user||current.user,expires_at:data.expires_at||Math.floor(Date.now()/1000)+Number(data.expires_in||3600)});
+    localStorage.setItem('matos_session',JSON.stringify(next));
+    return next
+  }
+  if(navigator.locks&&navigator.locks.request)return navigator.locks.request('matos-auth-refresh',refresh);
+  return refresh()
+}
+function maintainAuthentication(){
+  if(expiring||refreshPending||!needsRefresh(session))return;
+  var current=session;
+  refreshPending=refreshSavedSession(current).then(function(next){
+    if(!expiring&&next&&session&&session.user&&next.user&&session.user.id===next.user.id)session=next
+  }).catch(function(error){
+    if(expiring||!session||session.access_token!==current.access_token)return;
+    // A renovação não altera a contagem de inatividade. Falha de rede não encerra a sessão.
+    if((error.status===400||error.status===401||error.status===403)&&Number(current.expires_at)*1000<=Date.now()){
+      endSession('Sua autenticação não é mais válida. Entre novamente para continuar.')
+    }
+  }).finally(function(){refreshPending=null})
 }
 function updateSessionClock(){
-  if(!session||!session.access_token){stopSessionTimer();return}
+  if(expiring||!session||!session.access_token){stopSessionTimer();return}
   var now=Date.now(),elapsed=now-initialActivity(),remain=SESSION_LIMIT_MS-elapsed;
   if(elapsed>=SESSION_LIMIT_MS+GRACE_MS){expireSession();return}
+  maintainAuthentication();
   var clock=E('session_clock'),box=E('session_timer');
   if(clock)clock.textContent=formatRemaining(remain>0?remain:remain+GRACE_MS);
   if(box){box.classList.toggle('warning',remain>0&&remain<=2*60*1000);box.classList.toggle('danger',remain<=0)}
@@ -104,22 +165,26 @@ function touch(ev){
   var now=Date.now();
   if(now-initialActivity()>=SESSION_LIMIT_MS){updateSessionClock();return}
   // Persist every accepted interaction so other tabs and reloads share the deadline.
-  recordActivity(now,true);updateSessionClock()
+  recordActivity(now);updateSessionClock()
 }
 ['pointerdown','keydown','input','wheel'].forEach(function(ev){document.addEventListener(ev,touch,{capture:true,passive:true})});
 window.addEventListener('focus',updateSessionClock);
 document.addEventListener('visibilitychange',function(){if(!document.hidden)updateSessionClock()});
 window.addEventListener('storage',function(ev){
   if(ev.key===ACTIVITY_KEY&&session&&session.access_token&&ev.newValue){updateSessionClock()}
-  if(ev.key==='matos_session'&&!ev.newValue&&session){
-    stopSessionTimer();session=null;currentRole='visitante';currentProfile=null;matosIsSuperAdmin=false;
-    lastActivity=0;lastWrite=0;render()
+  if(ev.key==='matos_session'&&session&&!expiring){
+    var latest=storedSession();
+    if(!latest){endSession('Sessão encerrada em outra aba. Entre novamente para continuar.',true);return}
+    if(latest.user&&session.user&&latest.user.id===session.user.id)session=latest
   }
 });
 var originalRestoreSession=restoreSession;
 restoreSession=async function(){
+  if(!storedSession()){clearActivity();return null}
   var last=initialActivity();
-  if(Date.now()-last>=SESSION_LIMIT_MS+GRACE_MS){clearActivity();originalSaveSession(null);return null}
+  if(Date.now()-last>=SESSION_LIMIT_MS+GRACE_MS){clearActivity();originalSaveSession(null);setLogoutNotice(INACTIVITY_NOTICE);return null}
+  try{var candidate=storedSession();if(needsRefresh(candidate))await refreshSavedSession(candidate)}catch(e){}
+  if(!storedSession())return null;
   var restored=await originalRestoreSession();
   if(!restored)clearActivity();
   return restored
@@ -127,12 +192,12 @@ restoreSession=async function(){
 var originalSaveSession=saveSession;
 saveSession=function(s){
   if(s&&s.access_token){
-    if(!session||session.access_token!==s.access_token||!readActivity())recordActivity(Date.now(),true);
-    else if(!localStorage.getItem('matos_session'))recordActivity(Date.now(),true)
+    var previous=storedSession();
+    if(!previous||!previous.user||!s.user||previous.user.id!==s.user.id||!readActivity())recordActivity(Date.now())
   }else{stopSessionTimer();clearActivity()}
   return originalSaveSession(s)
 };window.saveSession=saveSession;
-var originalShell=shell;shell=function(){originalShell();rememberPage();Array.prototype.forEach.call(document.querySelectorAll('[data-page]'),function(b){b.addEventListener('click',function(){var p=b.getAttribute('data-page');if(p){page=p;rememberPage()}})});injectHeaderTools()};window.shell=shell;
+var originalShell=shell;shell=function(){if(expiring||!session||!session.access_token)return;originalShell();rememberPage();Array.prototype.forEach.call(document.querySelectorAll('[data-page]'),function(b){b.addEventListener('click',function(){var p=b.getAttribute('data-page');if(p){page=p;rememberPage()}})});injectHeaderTools()};window.shell=shell;
 var originalGoQuick=window.goQuick;window.goQuick=function(p){page=p;rememberPage();return originalGoQuick(p)};
 window.addEventListener('beforeunload',rememberPage);
 })();
