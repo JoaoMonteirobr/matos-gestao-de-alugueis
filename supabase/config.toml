@@ -1,5 +1,6 @@
 [functions.admin-create-user]
-verify_jwt = true
+# The deployed function validates the user JWT and superadmin role internally.
+verify_jwt = false
 
 [functions.whatsapp-send]
 verify_jwt = true

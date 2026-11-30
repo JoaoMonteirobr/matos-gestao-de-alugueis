@@ -2,6 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.117.2';
 
 const DEFAULT_ORIGINS = [
   'https://gestao-alugueis-jp.vercel.app',
+  'https://matos-gestao-de-alugueis.joao-monteiro-0fb.workers.dev',
   'http://127.0.0.1:4173',
   'http://localhost:4173',
 ];
@@ -62,6 +63,8 @@ export async function requireAdmin(req: Request) {
 
   const profile = await client.from('perfis').select('role').eq('user_id', data.user.id).maybeSingle();
   if (profile.error || profile.data?.role !== 'admin') return { error: 'forbidden' as const };
+  const owner = await client.rpc('matos_is_superadmin');
+  if (owner.error || owner.data !== true) return { error: 'forbidden' as const };
   return { user: data.user, client };
 }
 
