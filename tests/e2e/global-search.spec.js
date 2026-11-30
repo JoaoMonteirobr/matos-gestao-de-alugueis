@@ -393,3 +393,30 @@ test('perfil de consulta mantém o estilo de sessão original', async ({ page })
   await openAccount(page, 'proprietario_consulta');
   await expect(page.locator('#session_timer')).not.toHaveClass(/session-timer-admin/);
 });
+
+
+test('seletor de competência mantém mês e ano completos e calendário em todas as telas principais', async ({ page }) => {
+  await openAccount(page, 'admin', true);
+  for (const [screen, id] of [['Dashboard', 'dashMonth'], ['Pagamentos', 'paymentMonth'], ['Relatórios', 'simpleReportMonth']]) {
+    await page.evaluate(([name, picker]) => {
+      window._simpleMonth = '2026-09';
+      window._simpleReportMonth = '2026-09';
+      window.goQuick(name);
+    }, [screen, id]);
+    const input = page.locator('#' + id);
+    await expect(input).toBeVisible();
+    await expect(input).toHaveValue('2026-09');
+    await expect(input).toHaveAttribute('type', 'month');
+    const size = await input.evaluate((el) => ({
+      width: el.getBoundingClientRect().width,
+      client: document.documentElement.clientWidth,
+      right: el.getBoundingClientRect().right,
+      font: parseFloat(getComputedStyle(el).fontSize),
+    }));
+    expect(size.width).toBeGreaterThanOrEqual(220);
+    expect(size.right).toBeLessThanOrEqual(size.client + 1);
+    expect(size.font).toBeGreaterThanOrEqual(15);
+  }
+  await page.locator('#simpleReportMonth').fill('2026-11');
+  await expect(page.locator('#simpleReportMonth')).toHaveValue('2026-11');
+});

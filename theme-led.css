@@ -151,7 +151,7 @@ html body .pay-clip,html body .report-proof-open{background:var(--led-soft)!impo
 }
 html body .datechip,html body .month-input{border-color:var(--led-line)!important;color:var(--led-ink)!important;background:#fff!important;border-radius:999px!important}
 html body .pagehead .ey,html body .ey{color:var(--led-mute)!important}
-html body .month-input{padding-right:12px!important;min-width:178px}
+/* A largura dos seletores de competência é centralizada no final deste tema. */
 /* Restos de azul encontrados na varredura das abas */
 html body .panel-title{background:transparent!important}
 html body .property-subgroup>h4,html body .settings-card>b,html body .proof-gallery-content>b,html body .report-export-explanation>b,html body .report-proof-summary strong,html body .notify-panel,html body .notify-head,html body .notify-list{color:var(--led-ink)!important}
@@ -205,3 +205,67 @@ html body .side .nav:before{transition:color .25s}
 html body .side.led-moving .nav.on{background:transparent!important}
 /* Calendário desenhado no chip de data (theme-led.js) */
 .led-cal{width:14px;height:14px;fill:#8d8d8d;vertical-align:-2px;margin-right:7px}
+
+
+/* Datas e competências — padrão único em todos os módulos, sem sobrepor o ícone. */
+html body input[type="month"]{
+ box-sizing:border-box!important;
+ width:min(100%,16.5rem)!important;
+ min-width:min(100%,16.5rem)!important;
+ max-width:100%!important;
+ flex:0 0 auto;
+ min-height:46px;
+ padding:10px 14px!important;
+ font-family:inherit;
+ font-size:15px!important;
+ line-height:1.4;
+ font-variant-numeric:tabular-nums;
+}
+html body input[type="date"]{
+ box-sizing:border-box;
+ min-width:0;
+ max-width:100%;
+ min-height:44px;
+ padding-inline:12px;
+ font-variant-numeric:tabular-nums;
+}
+html body input:is([type="month"],[type="date"])::-webkit-datetime-edit{
+ padding:0;
+}
+html body input:is([type="month"],[type="date"])::-webkit-calendar-picker-indicator{
+ flex:none;
+ margin:0 0 0 10px;
+ padding:2px;
+ cursor:pointer;
+ opacity:.85;
+}
+html body .simple-toolbar:has(input[type="month"]),
+html body .report-export-controls{
+ flex-wrap:wrap;
+}
+html body .report-month-label{
+ flex:0 1 16.5rem;
+ width:min(100%,16.5rem);
+ min-width:0;
+}
+html body .report-month-label input[type="month"]{
+ width:100%!important;
+ min-width:0!important;
+}
+@media(max-width:760px){
+ html body input[type="month"]{
+  width:100%!important;
+  min-width:0!important;
+  max-width:100%!important;
+  font-size:16px!important;
+  min-height:48px;
+ }
+ html body .simple-toolbar:has(input[type="month"])>div:has(input[type="month"]),
+ html body .report-actions:has(input[type="month"]),
+ html body .report-month-label{
+  width:100%;
+  flex-basis:auto;
+  min-width:0;
+ }
+ html body input[type="date"]{font-size:16px!important}
+}
