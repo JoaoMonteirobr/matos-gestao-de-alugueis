@@ -362,7 +362,9 @@
       }
     });
     overlay.addEventListener('click', function (e) {
-      if (e.target === overlay || e.target.closest('[data-search-close]')) return close();
+      if (e.target === overlay) return close();
+      if (!e.target || typeof e.target.closest !== 'function') return;
+      if (e.target.closest('[data-search-close]')) return close();
       var filter = e.target.closest('[data-search-type]');
       if (filter) { selectedType = filter.getAttribute('data-search-type'); return executeSearch(); }
       var result = e.target.closest('[data-search-position]');
@@ -398,7 +400,7 @@
     var bar = document.querySelector('.appbar');
     if (!bar) return;
     var desktop = bar.querySelector('.app-search input');
-    if (desktop) {
+    if (desktop && desktop.id !== 'matos_global_header') {
       desktop.id = 'matos_global_header';
       desktop.type = 'search';
       desktop.setAttribute('aria-label', 'Abrir busca global');
@@ -423,7 +425,9 @@
     }
     if (!keyboardBound) {
       document.addEventListener('keydown', function (e) {
-        if (e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey) && !e.altKey && canSearch()) {
+        // Synthetic events and some input methods do not supply a keyboard key.
+        if (typeof e.key !== 'string' || e.isComposing) return;
+        if (e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey) && !e.altKey && canSearch() && !document.getElementById('matos_session_warning')) {
           e.preventDefault();
           open('');
         } else if (e.key === 'Escape' && root()) {

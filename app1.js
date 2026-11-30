@@ -25,7 +25,16 @@ async function request(path,opts){opts=opts||{};var res=await fetch(SUPA_URL+pat
 function saveSession(s){session=s||null;if(s&&s.access_token)localStorage.setItem('matos_session',JSON.stringify(s));else{localStorage.removeItem('matos_session');if(window.MatosAvatar)window.MatosAvatar.clearCache()}}
 async function restoreSession(){var raw=localStorage.getItem('matos_session');if(!raw)return null;try{var s=JSON.parse(raw);if(!s.access_token)return null;var user=await request('/auth/v1/user',{headers:authHeaders(s.access_token)});s.user=user;return s}catch(e){localStorage.removeItem('matos_session');return null}}
 function showFatal(e){if(window.MatosSession&&window.MatosSession.isEnding())return;APP.innerHTML='<div class="boot"><div class="bootbox"><strong>Não foi possível iniciar o sistema</strong><div class="diag">'+esc((e&&e.stack)||String(e))+'</div><button class="btn primary" style="margin-top:14px" onclick="location.reload()">Tentar novamente</button></div></div>'}
-window.addEventListener('error',function(ev){showFatal(ev.error||ev.message)});window.addEventListener('unhandledrejection',function(ev){showFatal(ev.reason||'Erro inesperado')});
+// Errors in optional interactions must not replace a working login or dashboard.
+function handleRuntimeError(error){
+  if(window.MatosSession&&window.MatosSession.isEnding())return;
+  if(APP.querySelector('.shell,.led-auth,.auth')){
+    console.error('[Matos] Erro de execução:',error);
+    return
+  }
+  showFatal(error)
+}
+window.addEventListener('error',function(ev){handleRuntimeError(ev.error||ev.message)});window.addEventListener('unhandledrejection',function(ev){handleRuntimeError(ev.reason||'Erro inesperado')});
 async function loadProfile(){currentRole='visitante';currentProfile=null;matosIsSuperAdmin=false;if(!session||!session.user)return;try{var d=await request('/rest/v1/perfis?user_id=eq.'+encodeURIComponent(session.user.id)+'&select=*',{headers:authHeaders(session.access_token)});currentProfile=d&&d[0]||null;currentRole=currentProfile&&currentProfile.role||'visitante';if(currentRole==='admin'){try{matosIsSuperAdmin=await request('/rest/v1/rpc/matos_is_superadmin',{method:'POST',headers:authHeaders(session.access_token),body:'{}'})===true}catch(error){matosIsSuperAdmin=false}}}catch(e){currentRole='visitante';matosIsSuperAdmin=false}}
 async function init(){if(window.MatosMasterSecurity&&await window.MatosMasterSecurity.recoverIfPresent())return;session=await restoreSession();if(session)await loadProfile();render()}
 function render(){if(session&&session.access_token)shell();else login()}

@@ -305,3 +305,24 @@ test('encerrar pelo aviso abre formulário de login e não deixa o painel acess�
   await expect(page.locator('.bootbox')).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('matos_session'))).toBeNull();
 });
+
+
+test('busca ignora eventos de teclado sem key e mantém o painel e o login funcionais', async ({ page }) => {
+  await openAccount(page, 'admin', true);
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event('keydown', { bubbles: true }));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, isComposing: true, bubbles: true }));
+  });
+  await expect(page.locator('.shell')).toBeVisible();
+  await expect(page.locator('#matos_global_search')).toHaveCount(0);
+  await expect(page.locator('.bootbox')).toHaveCount(0);
+  await launchSearch(page);
+  await page.locator('#matos_search_input').fill('jose');
+  await expect(page.locator('.matos-search-result')).toHaveCount(5);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => document.getElementById('logout').click());
+  await expect(page.locator('#signin')).toBeVisible();
+  expect(errors).toEqual([]);
+});
