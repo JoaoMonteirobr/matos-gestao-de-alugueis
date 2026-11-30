@@ -107,8 +107,29 @@ describe('aba Gastos', () => {
 
   it('é carregado depois da tela simplificada', () => {
     const index = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
-    expect(index).toContain('/gastos.js?v=2');
-    expect(index).toContain('/gastos.css?v=1');
+    expect(index).toContain('/gastos.js?v=3');
+    expect(index).toContain('/gastos.css?v=2');
     expect(index.indexOf('/gastos.js')).toBeGreaterThan(index.indexOf('/simple-ui.js'));
+  });
+});
+
+
+describe('materiais de uso geral', () => {
+  const geral = { id: '5', escopo: 'geral', predio: null, imovel_id: null, tipo_id: 'r', valor: 350, data: '2026-11-29', descricao: '10 sacos de cimento' };
+  it('aceita gasto compartilhado sem endereço e rejeita vínculos indevidos', () => {
+    expect(G.validateGasto(geral)).toBe('');
+    expect(G.validateGasto({ ...geral, imovel_id: 'a101' })).toMatch(/vinculados/);
+    expect(G.validateGasto({ ...geral, predio: 'Rua X' })).toMatch(/vinculados/);
+    expect(G.validateGasto({ ...geral, escopo: 'desconhecido' })).not.toBe('');
+  });
+  it('agrupa e filtra gastos compartilhados sem duplicar os totais', () => {
+    const items = [...gastos, geral];
+    const f = (place) => G.filterGastos(items, { period: 'all', place, tipo: 'all' }, imById, label);
+    expect(G.buildingOf(geral, imById, label)).toBe('Materiais de uso geral');
+    expect(f('geral')).toEqual([geral]);
+    expect(f('u:a101')).toEqual([gastos[1]]);
+    expect(f('b:Rua Major Salinas, 120')).toEqual([gastos[0], gastos[1], gastos[3]]);
+    expect(G.summarize(f('all'), tiposById).total).toBe(6030.5);
+    expect(G.groupByBuilding(items, imById, label).find((g) => g.label === 'Materiais de uso geral').total).toBe(350);
   });
 });

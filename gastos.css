@@ -90,3 +90,5 @@
  .gx-foot .btn{flex:1;min-height:46px}
  .gx-type .btn{flex:1}
 }
+
+.gx-general-hint{display:block;margin-top:8px;color:#536c83;line-height:1.45}.gx-general-hint[hidden],.gx-modal #gx_building_field[hidden],.gx-modal #gx_unit_field[hidden]{display:none!important}.gx-seg{flex-wrap:wrap;gap:3px}.gx-seg button{min-height:44px;flex:1 1 100px}@media(max-width:480px){.gx-seg button[data-scope=geral]{flex-basis:100%}}

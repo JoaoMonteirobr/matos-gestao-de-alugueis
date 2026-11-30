@@ -19,7 +19,7 @@ function norm(s){return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').re
 function unitName(im){return im&&(im.nome||im.complemento)||'Imóvel'}
 
 // Endereço (prédio) de um gasto: o texto gravado no escopo prédio, ou o endereço da unidade.
-function buildingOf(g,imById,label){if(g.escopo==='predio')return g.predio||'Endereço não informado';var im=imById[g.imovel_id];return im?label(im):'Imóvel removido'}
+function buildingOf(g,imById,label){if(g.escopo==='geral')return 'Materiais de uso geral';if(g.escopo==='predio')return g.predio||'Endereço não informado';var im=imById[g.imovel_id];return im?label(im):'Imóvel removido'}
 
 // Prédios a partir dos imóveis cadastrados, cada um com suas unidades.
 function buildingsFrom(ims,label){
@@ -50,6 +50,8 @@ function filterGastos(gastos,f,imById,label){
   if(!inPeriod(g.data,f.period))return false;
   if(f.tipo!=='all'&&g.tipo_id!==f.tipo)return false;
   if(f.place==='all')return true;
+  if(f.place==='geral')return g.escopo==='geral';
+  if(g.escopo==='geral')return false;
   if(f.place.indexOf('u:')===0)return g.imovel_id===f.place.slice(2);
   return buildingOf(g,imById,label)===f.place.slice(2);
  });
@@ -74,10 +76,12 @@ function summarize(items,tiposById){
 
 // Validação do formulário; devolve a mensagem de erro ou ''.
 function validateGasto(f){
+ if(['predio','unidade','geral'].indexOf(f.escopo)<0)return 'Escolha a destinação do gasto.';
+ if(f.escopo==='geral'&&(f.predio!=null||f.imovel_id!=null))return 'Materiais de uso geral não devem ser vinculados a um imóvel.';
  if(f.escopo==='predio'&&!String(f.predio||'').trim())return 'Escolha o prédio.';
  if(f.escopo==='unidade'&&!f.imovel_id)return 'Escolha a unidade.';
  if(!f.tipo_id)return 'Escolha o tipo do gasto.';
- if(!(Number(f.valor)>0))return 'Informe um valor maior que zero.';
+ if(!Number.isFinite(Number(f.valor))||!(Number(f.valor)>0))return 'Informe um valor maior que zero.';
  if(!f.data)return 'Informe a data.';
  if(!String(f.descricao||'').trim())return 'Descreva o que foi feito.';
  return '';
@@ -154,18 +158,18 @@ async function gastosPage(){
  var periodLabel=(periods.find(function(p){return p.v===S.period})||{}).t||'';
  var activeTypes=D.tipos.filter(function(t){return t.ativo!==false});
  var chips=[{id:'all',nome:'Todos'}].concat(activeTypes).map(function(t){return '<button type="button" class="gx-chip'+(S.tipo===t.id?' on':'')+'" data-tipo="'+esc(t.id)+'">'+esc(t.nome)+'</button>'}).join('');
- var placeOpts='<option value="all">Todos os imóveis</option>'+buildings.map(function(b){return '<option value="b:'+esc(b.label)+'"'+(S.place==='b:'+b.label?' selected':'')+'>'+esc(b.label)+' (prédio todo)</option>'+b.units.map(function(u){return '<option value="u:'+esc(u.id)+'"'+(S.place==='u:'+u.id?' selected':'')+'>&nbsp;&nbsp;— '+esc(u.name)+'</option>'}).join('')}).join('');
+ var placeOpts='<option value="all">Todos os gastos</option><option value="geral"'+(S.place==='geral'?' selected':'')+'>Materiais de uso geral</option>'+buildings.map(function(b){return '<option value="b:'+esc(b.label)+'"'+(S.place==='b:'+b.label?' selected':'')+'>'+esc(b.label)+' (prédio todo)</option>'+b.units.map(function(u){return '<option value="u:'+esc(u.id)+'"'+(S.place==='u:'+u.id?' selected':'')+'>&nbsp;&nbsp;— '+esc(u.name)+'</option>'}).join('')}).join('');
  var max=sum.byType.length?sum.byType[0].total:0;
  var byType=sum.byType.map(function(t){return '<div><span>'+esc(t.nome)+'</span><i><u style="width:'+(max?Math.round(t.total/max*100):0)+'%"></u></i><b>'+money(t.total)+'</b></div>'}).join('')||'<small class="gx-muted">Sem gastos no período.</small>';
  var list=groups.map(function(grp){
   return '<section class="gx-group"><h3>'+esc(grp.label)+' <small>'+grp.items.length+' · '+money(grp.total)+'</small></h3>'+grp.items.map(function(g){
-   var t=D.tiposById[g.tipo_id],n=(anexosBy[g.id]||[]).length,where=g.escopo==='predio'?'Prédio inteiro':unitName(D.imById[g.imovel_id]);
+   var t=D.tiposById[g.tipo_id],n=(anexosBy[g.id]||[]).length,where=g.escopo==='geral'?'Uso compartilhado · sem imóvel específico':g.escopo==='predio'?'Prédio inteiro':unitName(D.imById[g.imovel_id]);
    return '<button type="button" class="gx-row'+(S.sel===g.id?' sel':'')+'" data-gasto="'+esc(g.id)+'"><span class="gx-date">'+esc(dateBR(g.data).slice(0,5))+'</span><span class="gx-what"><b>'+esc(g.descricao)+'</b><small>'+esc(where)+'</small></span><span class="gx-tagcol"><span class="gx-tag">'+esc(t&&t.nome||'—')+'</span></span><span class="gx-val">'+money(g.valor)+'</span><span class="gx-clip">'+(n?'📎'+n:'')+'</span></button>';
   }).join('')+'</section>';
  }).join('')||'<div class="gx-empty">Nenhum gasto encontrado com esses filtros.'+(readOnly?'':'<br><button type="button" class="btn primary" id="gxEmptyNew">+ Lançar gasto</button>')+'</div>';
 
  C.innerHTML='<div class="gx">'
-  +'<div class="gx-head"><div><h2>Gastos</h2><p>Despesas com os imóveis, reparos e notas fiscais.</p></div>'+(readOnly?'<div class="notice access-readonly">Somente consulta</div>':'<div class="gx-actions"><button type="button" class="btn secondary" id="gxTypes">🏷️ Tipos</button><button type="button" class="btn primary" id="gxNew">+ Novo gasto</button></div>')+'</div>'
+  +'<div class="gx-head"><div><h2>Gastos</h2><p>Despesas com imóveis, materiais de uso geral, reparos e notas fiscais.</p></div>'+(readOnly?'<div class="notice access-readonly">Somente consulta</div>':'<div class="gx-actions"><button type="button" class="btn secondary" id="gxTypes">🏷️ Tipos</button><button type="button" class="btn primary" id="gxNew">+ Novo gasto</button></div>')+'</div>'
   +'<div class="gx-filters"><select id="gxPeriod" class="inp" aria-label="Período">'+periods.map(function(p){return '<option value="'+esc(p.v)+'"'+(p.v===S.period?' selected':'')+'>'+esc(p.t)+'</option>'}).join('')+'</select><select id="gxPlace" class="inp" aria-label="Imóvel">'+placeOpts+'</select><div class="gx-chips">'+chips+'</div></div>'
   +'<div class="gx-summary"><div class="gx-card gx-total"><span>Total gasto · '+esc(periodLabel)+'</span><b>'+money(sum.total)+'</b></div><div class="gx-card"><span>Lançamentos</span><b>'+sum.count+(sum.count===1?' gasto':' gastos')+'</b></div><div class="gx-card"><span>Por tipo</span><div class="gx-bytype">'+byType+'</div></div></div>'
   +'<div class="gx-layout"><div>'+list+'</div><aside class="gx-detail" id="gxDetail"><div class="gx-empty-det">Escolha um gasto na lista para ver os detalhes e as notas fiscais.</div></aside></div>'
@@ -185,7 +189,7 @@ async function gastosPage(){
 function showDetail(D,anexosBy,userAction){
  var g=D.gastos.find(function(x){return x.id===S.sel}),box=E('gxDetail');if(!g||!box)return;
  var t=D.tiposById[g.tipo_id],label=L(),files=anexosBy[g.id]||[];
- var where=g.escopo==='predio'?'Prédio inteiro':unitName(D.imById[g.imovel_id]);
+ var where=g.escopo==='geral'?'Uso compartilhado · sem imóvel específico':g.escopo==='predio'?'Prédio inteiro':unitName(D.imById[g.imovel_id]);
  var row=function(k,v){return v?'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>':''};
  box.innerHTML='<button type="button" class="gx-back" id="gxBack">← Voltar</button><span class="gx-tag">'+esc(t&&t.nome||'—')+'</span><h3>'+esc(g.descricao)+'</h3><p class="gx-where">'+esc(buildingOf(g,D.imById,label))+' · '+esc(where)+'</p><div class="gx-amount">'+money(g.valor)+'</div>'
   +'<dl>'+row('Data',dateBR(g.data))+row('Quem fez',g.fornecedor)+row('Pagamento',METHODS[g.forma_pagamento])+'</dl>'
@@ -222,9 +226,9 @@ function openGastoForm(D,g){
  var buildingOpts=buildings.map(function(b){return '<option'+(b.label===curBuilding?' selected':'')+'>'+esc(b.label)+'</option>'}).join('');
  if(g&&g.escopo==='predio'&&!buildings.some(function(b){return b.label===curBuilding}))buildingOpts='<option selected>'+esc(curBuilding)+'</option>'+buildingOpts;
  document.body.insertAdjacentHTML('beforeend','<div class="modalbg gx-modal" id="modal"><div class="modal simple-modal"><div class="modalhead"><div><h2>'+(editing?'Editar gasto':'Novo gasto')+'</h2><small>Campos com * são obrigatórios.</small></div><button id="closemodal" class="close" type="button">×</button></div><div class="modalbody"><div id="formmsg"></div><div class="formgrid">'
-  +'<div class="field full"><span class="lbl">Onde foi o gasto? *</span><div class="gx-seg"><button type="button" data-scope="predio">Prédio inteiro</button><button type="button" data-scope="unidade">Uma unidade</button></div></div>'
-  +'<div class="field"><span class="lbl">Prédio / endereço *</span><select id="gx_building" class="inp">'+buildingOpts+'</select></div>'
-  +'<div class="field"><span class="lbl">Unidade</span><select id="gx_unit" class="inp"></select></div>'
+  +'<div class="field full"><span class="lbl">Onde foi o gasto? *</span><div class="gx-seg"><button type="button" data-scope="predio">Prédio inteiro</button><button type="button" data-scope="unidade">Uma unidade</button><button type="button" data-scope="geral">Materiais de uso geral</button></div><small id="gx_general_hint" class="gx-general-hint" hidden>Compra compartilhada entre imóveis, sem vincular a um endereço ou unidade.</small></div>'
+  +'<div class="field" id="gx_building_field"><span class="lbl">Prédio / endereço *</span><select id="gx_building" class="inp">'+buildingOpts+'</select></div>'
+  +'<div class="field" id="gx_unit_field"><span class="lbl">Unidade</span><select id="gx_unit" class="inp"></select></div>'
   +'<div class="field"><span class="lbl">Tipo *</span><select id="gx_tipo" class="inp"></select><div id="gxNewTypeBox" class="gx-newtype" hidden><input id="gx_newtype" class="inp" placeholder="Nome do novo tipo" maxlength="60"><button type="button" class="btn primary" id="gxCreateType">Criar</button><button type="button" class="btn secondary" id="gxCancelType">×</button></div><small id="gxTypeMsg" class="gx-typemsg"></small></div>'
   +'<div class="field"><span class="lbl">Valor (R$) *</span><input id="gx_valor" class="inp" inputmode="decimal" placeholder="0,00" value="'+(g?esc(Number(g.valor).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})):'')+'"></div>'
   +'<div class="field"><span class="lbl">Data *</span><input id="gx_data" class="inp" type="date" value="'+esc(g?g.data:localToday())+'"></div>'
@@ -237,9 +241,16 @@ function openGastoForm(D,g){
 
  var scope=g?g.escopo:'predio';
  function fillUnits(){var b=buildings.find(function(x){return x.label===E('gx_building').value}),sel=E('gx_unit');
+  if(scope==='geral'){sel.innerHTML='';sel.disabled=true;return}
   if(scope==='predio'){sel.innerHTML='<option value="">— (prédio inteiro)</option>';sel.disabled=true;return}
   sel.disabled=false;sel.innerHTML=(b?b.units:[]).map(function(u){return '<option value="'+esc(u.id)+'"'+(g&&g.imovel_id===u.id?' selected':'')+'>'+esc(u.name)+'</option>'}).join('')||'<option value="">Nenhuma unidade neste endereço</option>'}
- function setScope(s){scope=s;Array.prototype.forEach.call(document.querySelectorAll('.gx-seg button'),function(b){b.classList.toggle('on',b.dataset.scope===s)});fillUnits()}
+ function setScope(s){
+  scope=s;var general=s==='geral';
+  Array.prototype.forEach.call(document.querySelectorAll('.gx-seg button'),function(b){b.classList.toggle('on',b.dataset.scope===s);b.setAttribute('aria-pressed',String(b.dataset.scope===s))});
+  E('gx_building_field').hidden=general;E('gx_unit_field').hidden=general;E('gx_building').disabled=general;E('gx_general_hint').hidden=!general;
+  E('gx_desc').placeholder=general?'Ex.: compra de 10 sacos de cimento para manutenção de vários imóveis':'Ex.: troca de 12 telhas quebradas e vedação da calha';
+  fillUnits()
+ }
  function fillTypes(selectId){E('gx_tipo').innerHTML=active.map(function(t){return '<option value="'+esc(t.id)+'">'+esc(t.nome)+(t.ativo===false?' (desativado)':'')+'</option>'}).join('')+'<option value="__new">+ Cadastrar novo tipo…</option>';if(selectId)E('gx_tipo').value=selectId}
  function drawPending(){E('gx_pending').innerHTML=pending.map(function(f,i){return '<li><span>'+esc(f.name)+'</span><button type="button" data-drop="'+i+'" title="Tirar da lista">×</button></li>'}).join('');Array.prototype.forEach.call(document.querySelectorAll('[data-drop]'),function(b){b.onclick=function(){pending.splice(Number(b.dataset.drop),1);drawPending()}})}
  function addFiles(list){var msg=E('formmsg'),errs=[];Array.prototype.forEach.call(list||[],function(f){var p=fileProblem(f);if(p)errs.push(p);else pending.push(f)});msg.innerHTML=errs.length?'<div class="notice err">'+errs.map(esc).join('<br>')+'</div>':'';drawPending()}
@@ -247,7 +258,7 @@ function openGastoForm(D,g){
  fillTypes(g?g.tipo_id:(active[0]&&active[0].id));
  if(g&&g.escopo==='unidade'){var im=D.imById[g.imovel_id];if(im)E('gx_building').value=label(im)}
  setScope(scope);
- Array.prototype.forEach.call(document.querySelectorAll('.gx-seg button'),function(b){b.onclick=function(){setScope(b.dataset.scope)}});
+ Array.prototype.forEach.call(document.querySelectorAll('.gx-seg button'),function(b){b.onclick=function(){setScope(b.dataset.scope);if(scope==='geral'){var material=active.find(function(t){return norm(t.nome)===norm('Materiais de uso geral')});if(material){E('gx_tipo').value=material.id;E('gxNewTypeBox').hidden=true}}}});
  E('gx_building').onchange=fillUnits;
  E('gx_tipo').onchange=function(){E('gxNewTypeBox').hidden=this.value!=='__new';if(this.value==='__new')E('gx_newtype').focus()};
  E('gxCancelType').onclick=function(){E('gxNewTypeBox').hidden=true;E('gx_tipo').selectedIndex=0;E('gxTypeMsg').textContent=''};
@@ -266,10 +277,13 @@ function openGastoForm(D,g){
   btn.disabled=true;msg.innerHTML='<div class="notice">Salvando...</div>';
   try{
    var saved=editing?await dbUpdate('gastos',g.id,f):await dbInsert('gastos',f),id=editing?g.id:(saved&&saved[0]&&saved[0].id);
-   if(!id)throw new Error('Não foi possível salvar o gasto.');
+   if(!id||!Array.isArray(saved)||!saved.some(function(item){return item.id===id}))throw new Error('O banco não confirmou o gasto.');
    var failed=[];
    for(var i=0;i<pending.length;i++){msg.innerHTML='<div class="notice">Enviando arquivo '+(i+1)+' de '+pending.length+'...</div>';try{await uploadFile(id,pending[i])}catch(e){failed.push(pending[i].name)}}
    invalidate();S.sel=id;
+   if(!inPeriod(f.data,S.period))S.period=f.data.slice(0,7);
+   if(S.tipo!=='all'&&S.tipo!==f.tipo_id)S.tipo='all';
+   if(S.place!=='all'&&!filterGastos([f],S,D.imById,label).length)S.place=f.escopo==='geral'?'geral':'all';
    if(failed.length){btn.disabled=false;pending=pending.filter(function(p){return failed.indexOf(p.name)>=0});drawPending();msg.innerHTML='<div class="notice err">O gasto foi salvo, mas estes arquivos não foram enviados: '+failed.map(esc).join(', ')+'. Tente salvar de novo.</div>';editing=true;g=Object.assign({},f,{id:id});return}
    E('modal').remove();gastosPage();
   }catch(e){btn.disabled=false;msg.innerHTML='<div class="notice err">'+esc(e.message)+'</div>'}
