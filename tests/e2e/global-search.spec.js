@@ -378,3 +378,18 @@ test('perfil de consulta não pode editar imóveis', async ({ page }) => {
   await expect(page.locator('[data-property-edit]')).toHaveCount(0);
   await expect(page.locator('#newProperty')).toHaveCount(0);
 });
+
+
+test('contador amarelo aparece para administrador e superadministrador', async ({ page }) => {
+  await openAccount(page, 'admin');
+  await expect(page.locator('#session_timer')).toHaveClass(/session-timer-admin/);
+  await expect(page.locator('#session_timer')).toHaveCSS('background-color', 'rgb(252, 227, 139)');
+});
+test('contador amarelo aparece para superadministrador', async ({ page }) => {
+  await openAccount(page, 'admin', true);
+  await expect(page.locator('#session_timer')).toHaveClass(/session-timer-admin/);
+});
+test('perfil de consulta mantém o estilo de sessão original', async ({ page }) => {
+  await openAccount(page, 'proprietario_consulta');
+  await expect(page.locator('#session_timer')).not.toHaveClass(/session-timer-admin/);
+});
