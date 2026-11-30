@@ -81,3 +81,5 @@
 }
 @media print{.matos-portfolio .portfolio-filterbar,.matos-portfolio .portfolio-filter-empty,.matos-portfolio .simple-toolbar .btn{display:none!important}.matos-portfolio .portfolio-stat{box-shadow:none}.matos-portfolio .portfolio-content-panel{box-shadow:none}}
 @media(prefers-reduced-motion:reduce){.matos-portfolio *,#modal.matos-portfolio-dialog *{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+
+.matos-portfolio-properties .property-owner-label{font-size:10px;color:#536c83;line-height:1.5;margin-top:4px}.matos-portfolio-properties .property-edit-cell{width:90px;white-space:nowrap;text-align:right}.matos-portfolio-properties .property-edit-cell .rowactions{justify-content:flex-end}.matos-portfolio-properties [data-property-edit]{background:#fff;cursor:pointer;white-space:nowrap}.matos-portfolio-properties [data-property-edit]:hover{background:#edf4fa;border-color:#8ca9c0}@media(max-width:680px){.matos-portfolio-properties [data-property-edit]{min-height:40px}}

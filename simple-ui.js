@@ -291,8 +291,10 @@ function groupedByLocation(items,getImovel){
 function groupCount(group){return group.apartamentos.length+group.comerciais.length+group.outros.length}
 function categoryTitle(cat){return {apartamentos:'Apartamentos',comerciais:'Comerciais',outros:'Outros imóveis'}[cat]}
 async function cadastrosPage(){
- await Promise.all([dbGet('imoveis'),dbGet('inquilinos')]);
- var ims=cache.imoveis||[],inqs=cache.inquilinos||[],groups=groupedByLocation(ims,function(im){return im});
+ var content=E('content'),admin=currentRole==='admin';
+ var data=await Promise.all([dbGet('imoveis'),dbGet('inquilinos'),admin?dbGet('proprietarios').catch(function(){return null}):Promise.resolve([])]);
+ if(!content||E('content')!==content||page!=='Cadastros'||!session)return;
+ var ims=data[0]||[],inqs=data[1]||[],owners=data[2],groups=groupedByLocation(ims,function(im){return im});
  var ui=window.MatosPortfolioUI;
  var summaryItems=[
   {label:'Imóveis cadastrados',value:ims.length},
@@ -301,15 +303,18 @@ async function cadastrosPage(){
   {label:'Endereços',value:groups.length}
  ];
  var summary=ui?ui.statsHTML(summaryItems,'Resumo de imóveis'):'';
- var filter=ui?ui.filterHTML('portfolio_properties_filter','Filtrar por imóvel, endereço ou inquilino','imóveis'):'';
+ var filter=ui?ui.filterHTML('portfolio_properties_filter',admin?'Filtrar por imóvel, endereço, inquilino ou proprietário':'Filtrar por imóvel, endereço ou inquilino','imóveis'):'';
  var panels=groups.map(function(group){
   var sections=['apartamentos','comerciais','outros'].map(function(cat){
    var items=group[cat];if(!items.length)return '';
    var rows=items.map(function(im){
     var t=inqs.find(function(x){return x.id===im.inquilino_id});
-    return '<tr><td><b>'+esc(im.nome||im.complemento||'Imóvel')+'</b>'+(im.complemento?'<div class="muted">'+esc(im.complemento)+'</div>':'')+'</td><td>'+money(im.aluguel_base)+'</td><td>'+st(im.status==='vago'?'desocupado':im.status)+'</td><td>'+esc(t&&t.nome||'—')+'</td></tr>'
+    var owner=(owners||[]).find(function(x){return x.id===im.proprietario_id});
+    var ownerInfo=admin?'<div class="property-owner-label">Proprietário: '+esc(owners===null?'Consulta indisponível':owner?owner.nome:im.proprietario_id?'Vínculo não localizado':'Sem proprietário vinculado')+'</div>':'';
+    var actions=admin?'<td class="property-edit-cell"><div class="rowactions"><button type="button" data-property-edit="'+esc(im.id)+'" aria-label="Editar imóvel '+esc(im.nome||'')+'">Editar</button></div></td>':'';
+    return '<tr><td><b>'+esc(im.nome||im.complemento||'Imóvel')+'</b>'+(im.complemento?'<div class="muted">'+esc(im.complemento)+'</div>':'')+ownerInfo+'</td><td>'+money(im.aluguel_base)+'</td><td>'+st(im.status==='vago'?'desocupado':im.status)+'</td><td>'+esc(t&&t.nome||'—')+'</td>'+actions+'</tr>'
    }).join('');
-   return '<div class="property-subgroup"><h4>'+categoryTitle(cat)+' <span class="muted">('+items.length+')</span></h4><div class="tablewrap"><table class="table portfolio-table"><thead><tr><th>Unidade / imóvel</th><th>Aluguel</th><th>Situação</th><th>Inquilino</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>'
+   return '<div class="property-subgroup"><h4>'+categoryTitle(cat)+' <span class="muted">('+items.length+')</span></h4><div class="tablewrap"><table class="table portfolio-table"><thead><tr><th>Unidade / imóvel</th><th>Aluguel</th><th>Situação</th><th>Inquilino</th>'+(admin?'<th class="property-edit-cell">Ações</th>':'')+'</tr></thead><tbody>'+rows+'</tbody></table></div></div>'
   }).join('');
   return '<section class="panel simple-panel property-address-group"><div class="panel-title"><h3>'+esc(group.label)+'</h3><span class="muted">'+groupCount(group)+' unidades</span></div>'+sections+'</section>'
  }).join('');
@@ -328,12 +333,78 @@ async function cadastrosPage(){
  }
  // Filtro legado continua pronto mesmo quando o JavaScript React estiver indisponível.
  if(ui&&!filterMounted)ui.bindFilter(filterOptions);
- if(E('newProperty'))E('newProperty').onclick=function(){openPropertyRegistration(inqs)}
+ if(E('newProperty'))E('newProperty').onclick=function(){openPropertyRegistration(inqs).catch(propertyFormError)};
+ if(admin)Array.prototype.forEach.call(content.querySelectorAll('[data-property-edit]'),function(button){
+  button.onclick=function(){var row=ims.find(function(im){return im.id===button.dataset.propertyEdit});if(row)openPropertyEdit(row).catch(propertyFormError)}
+ })
+}
+function propertyFormError(error){
+ var c=E('content');if(!c||!session)return;
+ var n=E('property_form_error');if(!n){n=document.createElement('div');n.id='property_form_error';n.className='notice err';c.prepend(n)}
+ n.textContent='Não foi possível abrir ou atualizar o cadastro: '+(error.message||'Tente novamente.')
+}
+function propertyOptions(items,selected,emptyLabel){
+ var rows=(items||[]).slice().sort(function(a,b){return String(a.nome||'').localeCompare(String(b.nome||''),'pt-BR')});
+ return '<option value="">'+esc(emptyLabel)+'</option>'+
+  (selected&&!rows.some(function(x){return x.id===selected})?'<option value="'+esc(selected)+'" selected>Vínculo atual (não listado)</option>':'')+
+  rows.map(function(x){return '<option value="'+esc(x.id)+'"'+(x.id===selected?' selected':'')+'>'+esc(x.nome||'Sem nome')+'</option>'}).join('')
+}
+async function openPropertyEdit(row){
+ if(currentRole!=='admin'||!session||E('modal'))return;
+ var uid=session.user.id,c=E('content'),lists=await Promise.all([dbGet('proprietarios'),dbGet('inquilinos')]);
+ if(!session||session.user.id!==uid||currentRole!=='admin'||E('content')!==c||page!=='Cadastros'||E('modal'))return;
+ var owners=lists[0]||[],tenants=lists[1]||[];
+ var fields=[['nome','Nome / identificação','text'],['tipo','Tipo de imóvel','type'],['proprietario_id','Proprietário vinculado','owner'],['inquilino_id','Inquilino vinculado','tenant'],['endereco','Endereço','text'],['numero','Número','text'],['complemento','Complemento / unidade','text'],['bairro','Bairro','text'],['cidade','Cidade','text'],['cep','CEP','text'],['aluguel_base','Valor do aluguel','number'],['iptu_mensal','IPTU mensal','number'],['condominio','Condomínio','number'],['status','Situação','status'],['observacoes','Observações','textarea']];
+ var types=[['apartamento','Apartamento'],['casa','Casa'],['loja','Loja'],['galpao','Galpão'],['sala_comercial','Sala comercial'],['outro','Outro']];
+ var statuses=[['ocupado','Ocupado'],['vago','Desocupado'],['manutencao','Em manutenção'],['inativo','Inativo']];
+ function options(values,current){
+  var items=values.slice();if(current&&!items.some(function(v){return v[0]===current}))items.unshift([current,current]);
+  return '<option value="">Selecione</option>'+items.map(function(v){return '<option value="'+esc(v[0])+'"'+(v[0]===current?' selected':'')+'>'+esc(v[1])+'</option>'}).join('')
+ }
+ var form=fields.map(function(f){
+  var key=f[0],id='edit_property_'+key,type=f[2],v=row[key]==null?'':String(row[key]);
+  var control=type==='owner'?'<select id="'+id+'" class="inp">'+propertyOptions(owners,row[key],'Sem proprietário vinculado')+'</select>':
+   type==='tenant'?'<select id="'+id+'" class="inp">'+propertyOptions(tenants,row[key],'Sem inquilino vinculado')+'</select>':
+   type==='type'||type==='status'?'<select id="'+id+'" class="inp">'+options(type==='type'?types:statuses,v)+'</select>':
+   type==='textarea'?'<textarea id="'+id+'" class="inp">'+esc(v)+'</textarea>':
+   '<input id="'+id+'" class="inp" type="'+type+'"'+(type==='number'?' min="0" step="0.01"':'')+' value="'+esc(v)+'">';
+  return '<div class="field '+(type==='textarea'||key==='endereco'||type==='owner'?'full':'')+'"><label class="lbl" for="'+id+'">'+esc(f[1])+(key==='nome'?' *':'')+'</label>'+control+'</div>'
+ }).join('');
+ document.body.insertAdjacentHTML('beforeend','<div class="modalbg matos-portfolio-dialog" id="modal"><div class="modal simple-modal" role="dialog" aria-modal="true" aria-labelledby="property_edit_title"><div class="modalhead"><div><h2 id="property_edit_title">Editar imóvel</h2><small>'+esc(row.nome||'')+'</small></div><button type="button" id="closemodal" class="close" aria-label="Fechar">×</button></div><div class="modalbody"><div id="formmsg" role="status" aria-live="polite"></div><p class="muted">O vínculo define a associação do imóvel ao proprietário. Contratos e pagamentos não são alterados por este formulário.</p><div class="formgrid">'+form+'</div></div><div class="modalfoot"><button id="cancelmodal" type="button" class="btn secondary">Cancelar</button><button id="savePropertyEdit" type="button" class="btn primary">Salvar alterações</button></div></div></div>');
+ var modal=E('modal'),initial={};fields.forEach(function(f){initial[f[0]]=E('edit_property_'+f[0]).value});
+ function close(){modal.remove()}
+ E('closemodal').onclick=E('cancelmodal').onclick=close;
+ E('savePropertyEdit').onclick=async function(){
+  if(!session||session.user.id!==uid||currentRole!=='admin')return;
+  var btn=this,msg=E('formmsg'),patch={};
+  function problem(message){msg.className='notice err';msg.textContent=message}
+  if(!E('edit_property_nome').value.trim()){problem('Informe o nome do imóvel.');return}
+  for(var i=0;i<fields.length;i++){
+   var f=fields[i],key=f[0],value=E('edit_property_'+key).value;if(value===initial[key])continue;
+   if(f[2]==='number'){if(value===''||!Number.isFinite(Number(value))||Number(value)<0){problem('Informe um valor válido para '+f[1]+'.');return}patch[key]=Number(value)}
+   else if(f[2]==='status'&&!value){problem('Selecione a situação do imóvel.');return}
+   else patch[key]=value.trim()||null
+  }
+  if(!Object.keys(patch).length){close();return}
+  if(patch.proprietario_id&&!owners.some(function(o){return o.id===patch.proprietario_id})){problem('Selecione um proprietário cadastrado.');return}
+  if(patch.inquilino_id&&!tenants.some(function(t){return t.id===patch.inquilino_id})){problem('Selecione um inquilino cadastrado.');return}
+  btn.disabled=true;E('closemodal').disabled=true;E('cancelmodal').disabled=true;msg.className='notice';msg.textContent='Salvando alterações...';
+  try{
+   var saved=await dbUpdate('imoveis',row.id,patch);
+   if(!Array.isArray(saved)||!saved.some(function(x){return x.id===row.id}))throw new Error('O banco não confirmou a atualização.');
+   cache.imoveis=null;close();
+   if(session&&page==='Cadastros'){await cadastrosPage();var content=E('content');if(content&&page==='Cadastros'){var done=document.createElement('div');done.className='notice success';done.setAttribute('role','status');done.textContent='Imóvel atualizado com sucesso.';content.prepend(done)}}
+  }catch(e){if(modal.isConnected)problem(e.message||'Falha ao salvar imóvel.');else propertyFormError(e)}
+  finally{if(modal.isConnected){btn.disabled=false;E('closemodal').disabled=false;E('cancelmodal').disabled=false}}
+ }
 }
 // Abre o cadastro integrado: imóvel e, se ocupado, dados obrigatórios do inquilino.
-function openPropertyRegistration(existingTenants,presetTenantId){
+async function openPropertyRegistration(existingTenants,presetTenantId){
+ if(currentRole!=='admin'||!session||E('modal'))return;
+ var uid=session.user.id,c=E('content'),owners=await dbGet('proprietarios');
+ if(!session||session.user.id!==uid||currentRole!=='admin'||E('content')!==c||E('modal'))return;
  existingTenants=existingTenants||cache.inquilinos||[];
- document.body.insertAdjacentHTML('beforeend','<div class="modalbg" id="modal"><div class="modal simple-modal"><div class="modalhead"><div><h2>Novo imóvel</h2><small>Cadastro essencial do imóvel</small></div><button id="closemodal" class="close">×</button></div><div class="modalbody"><div id="formmsg"></div><div class="formgrid"><div class="field"><span class="lbl">Tipo de imóvel *</span><select id="reg_property_type" class="inp"><option value="apartamento">Apartamento</option><option value="casa">Casa</option><option value="loja">Loja</option><option value="galpao">Galpão</option><option value="sala_comercial">Sala comercial</option><option value="outro">Outro</option></select></div><div class="field" id="reg_apartment_wrap"><span class="lbl">Número do apartamento *</span><input id="reg_apartment" class="inp" placeholder="Ex.: 202"></div><div class="field full"><span class="lbl">Endereço *</span><input id="reg_address" class="inp" placeholder="Rua, avenida..."></div><div class="field"><span class="lbl">Número</span><input id="reg_number" class="inp" placeholder="Número do prédio/casa"></div><div class="field"><span class="lbl">Bairro</span><input id="reg_neighborhood" class="inp"></div><div class="field"><span class="lbl">Valor do aluguel *</span><input id="reg_rent" class="inp" type="number" min="0" step="0.01"></div><div class="field"><span class="lbl">Situação *</span><select id="reg_status" class="inp"><option value="vago">Desocupado</option><option value="ocupado">Ocupado</option></select></div></div><div id="tenantBlock" class="tenant-register" style="display:none"><div class="section-label">Dados do inquilino</div><div class="formgrid"><div class="field full"><span class="lbl">Usar cadastro existente?</span><select id="reg_existing_tenant" class="inp"><option value="">Cadastrar novo inquilino</option>'+existingTenants.map(function(t){return '<option value="'+esc(t.id)+'">'+esc(t.nome||'Sem nome')+' — '+esc(t.cpf_cnpj||'sem documento')+'</option>'}).join('')+'</select></div><div id="reg_new_tenant_fields" class="formgrid" style="grid-column:1/-1"><div class="field"><span class="lbl">Tipo de pessoa *</span><select id="reg_person" class="inp"><option value="pf">Pessoa Física</option><option value="pj">Pessoa Jurídica</option></select></div><div class="field"><span class="lbl">Nome / Razão social *</span><input id="reg_tenant_name" class="inp"></div><div class="field"><span id="reg_doc_label" class="lbl">CPF *</span><input id="reg_doc" class="inp" inputmode="numeric"></div><div class="field"><span class="lbl">Telefone para contato *</span><input id="reg_phone" class="inp" type="tel" placeholder="(68) 99999-9999"></div></div></div></div></div><div class="modalfoot"><button id="cancelmodal" class="btn secondary">Cancelar</button><button id="saveProperty" class="btn primary">Salvar cadastro</button></div></div></div>');
+ document.body.insertAdjacentHTML('beforeend','<div class="modalbg" id="modal"><div class="modal simple-modal"><div class="modalhead"><div><h2>Novo imóvel</h2><small>Cadastro essencial do imóvel</small></div><button id="closemodal" class="close">×</button></div><div class="modalbody"><div id="formmsg"></div><div class="formgrid"><div class="field"><span class="lbl">Tipo de imóvel *</span><select id="reg_property_type" class="inp"><option value="apartamento">Apartamento</option><option value="casa">Casa</option><option value="loja">Loja</option><option value="galpao">Galpão</option><option value="sala_comercial">Sala comercial</option><option value="outro">Outro</option></select></div><div class="field" id="reg_apartment_wrap"><span class="lbl">Número do apartamento *</span><input id="reg_apartment" class="inp" placeholder="Ex.: 202"></div><div class="field full"><label class="lbl" for="reg_property_owner">Proprietário vinculado</label><select id="reg_property_owner" class="inp">'+propertyOptions(owners,null,'Selecione um proprietário (opcional)')+'</select></div><div class="field full"><span class="lbl">Endereço *</span><input id="reg_address" class="inp" placeholder="Rua, avenida..."></div><div class="field"><span class="lbl">Número</span><input id="reg_number" class="inp" placeholder="Número do prédio/casa"></div><div class="field"><span class="lbl">Bairro</span><input id="reg_neighborhood" class="inp"></div><div class="field"><span class="lbl">Valor do aluguel *</span><input id="reg_rent" class="inp" type="number" min="0" step="0.01"></div><div class="field"><span class="lbl">Situação *</span><select id="reg_status" class="inp"><option value="vago">Desocupado</option><option value="ocupado">Ocupado</option></select></div></div><div id="tenantBlock" class="tenant-register" style="display:none"><div class="section-label">Dados do inquilino</div><div class="formgrid"><div class="field full"><span class="lbl">Usar cadastro existente?</span><select id="reg_existing_tenant" class="inp"><option value="">Cadastrar novo inquilino</option>'+existingTenants.map(function(t){return '<option value="'+esc(t.id)+'">'+esc(t.nome||'Sem nome')+' — '+esc(t.cpf_cnpj||'sem documento')+'</option>'}).join('')+'</select></div><div id="reg_new_tenant_fields" class="formgrid" style="grid-column:1/-1"><div class="field"><span class="lbl">Tipo de pessoa *</span><select id="reg_person" class="inp"><option value="pf">Pessoa Física</option><option value="pj">Pessoa Jurídica</option></select></div><div class="field"><span class="lbl">Nome / Razão social *</span><input id="reg_tenant_name" class="inp"></div><div class="field"><span id="reg_doc_label" class="lbl">CPF *</span><input id="reg_doc" class="inp" inputmode="numeric"></div><div class="field"><span class="lbl">Telefone para contato *</span><input id="reg_phone" class="inp" type="tel" placeholder="(68) 99999-9999"></div></div></div></div></div><div class="modalfoot"><button id="cancelmodal" class="btn secondary">Cancelar</button><button id="saveProperty" class="btn primary">Salvar cadastro</button></div></div></div>');
  E('modal').classList.add('matos-portfolio-dialog');
  function close(){E('modal').remove()} E('closemodal').onclick=E('cancelmodal').onclick=close;
  function syncPropertyType(){var apt=E('reg_property_type').value==='apartamento';E('reg_apartment_wrap').style.display=apt?'block':'none';E('reg_apartment').required=apt;if(!apt)E('reg_apartment').value=''} E('reg_property_type').onchange=syncPropertyType;syncPropertyType();
@@ -343,7 +414,7 @@ function openPropertyRegistration(existingTenants,presetTenantId){
  E('reg_person').onchange=function(){E('reg_doc_label').textContent=this.value==='pj'?'CNPJ *':'CPF *';E('reg_doc').value=''};
  E('reg_phone').oninput=function(){if(window.phoneBR)this.value=phoneBR(this.value)};
  E('reg_doc').oninput=function(){var m=window.MatosTenantIdentity;if(!m)return;this.value=E('reg_person').value==='pj'?m.maskCnpj(this.value):m.maskCpf(this.value)};
- E('saveProperty').onclick=async function(){var msg=E('formmsg'),occupied=E('reg_status').value==='ocupado',address=E('reg_address').value.trim(),rent=Number(E('reg_rent').value||0);if(!address||rent<=0){msg.innerHTML='<div class="notice err">Informe o endereço e um valor de aluguel válido.</div>';return}var tenantId=null;if(occupied){tenantId=E('reg_existing_tenant').value||null;if(!tenantId){var name=E('reg_tenant_name').value.trim(),doc=E('reg_doc').value.trim(),phone=E('reg_phone').value.trim();if(!name||!doc||!phone){msg.innerHTML='<div class="notice err">Para imóvel ocupado, preencha tipo de pessoa, nome, CPF/CNPJ e telefone.</div>';return}var validator=window.MatosTenantIdentity;if(validator){var valid=E('reg_person').value==='pj'?validator.cnpjValid(doc):validator.cpfValid(doc);if(!valid){msg.innerHTML='<div class="notice err">'+(E('reg_person').value==='pj'?'CNPJ':'CPF')+' inválido.</div>';return}}try{msg.innerHTML='<div class="notice">Salvando inquilino e imóvel...</div>';var ti=await dbInsert('inquilinos',{nome:name,cpf_cnpj:doc,telefone:phone,status:'ativo'});tenantId=ti&&ti[0]&&ti[0].id}catch(e){msg.innerHTML='<div class="notice err">'+esc(e.message)+'</div>';return}}}try{var number=E('reg_number').value.trim(),neigh=E('reg_neighborhood').value.trim(),propertyType=E('reg_property_type').value,apartment=E('reg_apartment').value.trim();if(propertyType==='apartamento'&&!apartment){msg.innerHTML='<div class="notice err">Informe o número do apartamento.</div>';return}var typeLabel={apartamento:'Apartamento',casa:'Casa',loja:'Loja',galpao:'Galpão',sala_comercial:'Sala comercial',outro:'Outro'}[propertyType]||'Imóvel';await dbInsert('imoveis',{nome:typeLabel+(propertyType==='apartamento'&&apartment?' '+apartment:'')+' - '+address+(number?' '+number:''),tipo:propertyType,endereco:address,numero:number||null,complemento:propertyType==='apartamento'?'Apartamento '+apartment:null,bairro:neigh||null,cidade:'Rio Branco',aluguel_base:rent,iptu_mensal:0,condominio:0,status:occupied?'ocupado':'vago',inquilino_id:tenantId});cache.imoveis=null;cache.inquilinos=null;close();cadastrosPage()}catch(e){msg.innerHTML='<div class="notice err">'+esc(e.message)+'</div>'}}
+ E('saveProperty').onclick=async function(){var msg=E('formmsg'),occupied=E('reg_status').value==='ocupado',address=E('reg_address').value.trim(),rent=Number(E('reg_rent').value||0),ownerId=E('reg_property_owner').value||null;if(ownerId&&!owners.some(function(o){return o.id===ownerId})){msg.innerHTML='<div class="notice err">Selecione um proprietário cadastrado.</div>';return}if(!address||!Number.isFinite(rent)||rent<=0){msg.innerHTML='<div class="notice err">Informe o endereço e um valor de aluguel válido.</div>';return}var tenantId=null;if(occupied){tenantId=E('reg_existing_tenant').value||null;if(!tenantId){var name=E('reg_tenant_name').value.trim(),doc=E('reg_doc').value.trim(),phone=E('reg_phone').value.trim();if(!name||!doc||!phone){msg.innerHTML='<div class="notice err">Para imóvel ocupado, preencha tipo de pessoa, nome, CPF/CNPJ e telefone.</div>';return}var validator=window.MatosTenantIdentity;if(validator){var valid=E('reg_person').value==='pj'?validator.cnpjValid(doc):validator.cpfValid(doc);if(!valid){msg.innerHTML='<div class="notice err">'+(E('reg_person').value==='pj'?'CNPJ':'CPF')+' inválido.</div>';return}}try{msg.innerHTML='<div class="notice">Salvando inquilino e imóvel...</div>';var ti=await dbInsert('inquilinos',{nome:name,cpf_cnpj:doc,telefone:phone,status:'ativo'});tenantId=ti&&ti[0]&&ti[0].id}catch(e){msg.innerHTML='<div class="notice err">'+esc(e.message)+'</div>';return}}}try{var number=E('reg_number').value.trim(),neigh=E('reg_neighborhood').value.trim(),propertyType=E('reg_property_type').value,apartment=E('reg_apartment').value.trim();if(propertyType==='apartamento'&&!apartment){msg.innerHTML='<div class="notice err">Informe o número do apartamento.</div>';return}var typeLabel={apartamento:'Apartamento',casa:'Casa',loja:'Loja',galpao:'Galpão',sala_comercial:'Sala comercial',outro:'Outro'}[propertyType]||'Imóvel';var saved=await dbInsert('imoveis',{proprietario_id:ownerId,nome:typeLabel+(propertyType==='apartamento'&&apartment?' '+apartment:'')+' - '+address+(number?' '+number:''),tipo:propertyType,endereco:address,numero:number||null,complemento:propertyType==='apartamento'?'Apartamento '+apartment:null,bairro:neigh||null,cidade:'Rio Branco',aluguel_base:rent,iptu_mensal:0,condominio:0,status:occupied?'ocupado':'vago',inquilino_id:tenantId});if(!saved||!saved.length)throw new Error('O banco não confirmou o cadastro.');cache.imoveis=null;cache.inquilinos=null;close();if(page==='Cadastros')await cadastrosPage();else await load()}catch(e){msg.innerHTML='<div class="notice err">'+esc(e.message)+'</div>'}}
 }
 // =====================================================
 // CONTRATOS E PRAZOS

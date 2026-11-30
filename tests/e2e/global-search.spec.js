@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 const USER_ID = '00000000-0000-4000-8000-000000000919';
+const OWNER_ID = '00000000-0000-4000-8000-000000000930';
 const DB = {
   imoveis: [{
     id: '00000000-0000-4000-8000-000000000921', nome: 'Galeria Matos',
@@ -47,6 +48,7 @@ async function openAccount(page, role, superadmin = false) {
   }, USER_ID);
 
   const requests = [];
+  let properties = DB.imoveis.map((item) => ({ ...item }));
   await page.route('https://behmmbgbrsesxthsczdl.supabase.co/**', async (route) => {
     const uri = new URL(route.request().url());
     const respond = (data) => route.fulfill({
@@ -61,10 +63,24 @@ async function openAccount(page, role, superadmin = false) {
     if (uri.pathname === '/rest/v1/rpc/matos_notificacoes_inbox') return respond({ total: 0, items: [] });
     if (uri.pathname === '/rest/v1/rpc/gerar_alertas_operacionais') return respond(0);
     const entity = uri.pathname.replace('/rest/v1/', '');
+    if (entity === 'proprietarios') return respond([{ id: OWNER_ID, nome: 'Proprietário de teste' }]);
+    if (entity === 'imoveis' && route.request().method() === 'PATCH') {
+      const patch = route.request().postDataJSON();
+      properties = properties.map((item) => ({ ...item, ...patch }));
+      requests.push({ entity, method: 'PATCH', patch });
+      return respond(properties);
+    }
+    if (entity === 'imoveis' && route.request().method() === 'POST') {
+      const payload = route.request().postDataJSON();
+      const item = { ...payload, id: '00000000-0000-4000-8000-000000000931' };
+      properties.push(item);
+      requests.push({ entity, method: 'POST', payload });
+      return respond([item]);
+    }
     if (Object.hasOwn(DB, entity)) {
       if (uri.searchParams.has('limit')) requests.push({ entity, auth: route.request().headers().authorization, order: uri.searchParams.get('order') });
       const offset = Number(uri.searchParams.get('offset') || 0);
-      return respond(offset === 0 ? DB[entity] : []);
+      return respond(offset === 0 ? (entity === 'imoveis' ? properties : DB[entity]) : []);
     }
     return respond([]);
   });
@@ -325,4 +341,40 @@ test('busca ignora eventos de teclado sem key e mantém o painel e o login funci
   await page.evaluate(() => document.getElementById('logout').click());
   await expect(page.locator('#signin')).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+
+test('editar imóvel vincula proprietário sem modificar os outros campos', async ({ page }) => {
+  const requests = await openAccount(page, 'admin', true);
+  await page.evaluate(() => window.goQuick('Cadastros'));
+  await page.locator('[data-property-edit]').click();
+  await expect(page.locator('#edit_property_nome')).toHaveValue('Galeria Matos');
+  await page.locator('#edit_property_proprietario_id').selectOption(OWNER_ID);
+  await page.locator('#savePropertyEdit').click();
+  await expect(page.locator('.property-owner-label')).toContainText('Proprietário de teste');
+  expect(requests.find((item) => item.method === 'PATCH').patch).toEqual({ proprietario_id: OWNER_ID });
+  await page.locator('[data-property-edit]').click();
+  await expect(page.locator('#edit_property_proprietario_id')).toHaveValue(OWNER_ID);
+  await page.locator('#cancelmodal').click();
+});
+
+test('novo imóvel aceita proprietário cadastrado', async ({ page }) => {
+  const requests = await openAccount(page, 'admin', true);
+  await page.evaluate(() => window.goQuick('Cadastros'));
+  await page.locator('#newProperty').click();
+  await page.locator('#reg_property_type').selectOption('loja');
+  await page.locator('#reg_address').fill('Rua de teste');
+  await page.locator('#reg_rent').fill('1250');
+  await page.locator('#reg_property_owner').selectOption(OWNER_ID);
+  await page.locator('#saveProperty').click();
+  await expect(page.locator('[data-property-edit]')).toHaveCount(2);
+  expect(requests.find((item) => item.method === 'POST').payload.proprietario_id).toBe(OWNER_ID);
+});
+
+test('perfil de consulta não pode editar imóveis', async ({ page }) => {
+  await openAccount(page, 'proprietario_consulta');
+  await page.evaluate(() => window.goQuick('Cadastros'));
+  await expect(page.locator('.property-address-group')).toBeVisible();
+  await expect(page.locator('[data-property-edit]')).toHaveCount(0);
+  await expect(page.locator('#newProperty')).toHaveCount(0);
 });
