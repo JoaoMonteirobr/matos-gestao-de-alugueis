@@ -613,6 +613,67 @@ function reportPaymentRows(list,proofNumbers){
   return '<tr><td><b>'+esc(r.tenant&&r.tenant.nome||'—')+'</b></td><td>'+esc(r.property&&r.property.nome||'—')+'</td><td>'+dateBR(r.due)+'</td><td>'+money(r.expected)+'</td><td>'+money(r.paid)+'</td><td>'+date+'</td><td>'+st(r.status)+'</td><td>'+proof+'</td></tr>'
  }).join('')
 }
+
+// Exportação ZIP local (método STORE): preserva os bytes originais dos comprovantes.
+var proofZipMonths=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+function proofZipPart(value){
+ return String(value||'').normalize('NFC').replace(/[\\\/:*?"<>|\x00-\x1f]/g,'_').replace(/^[. ]+|[. ]+$/g,'').slice(0,140)||'Não informado'
+}
+function proofZipCRC(bytes){
+ var crc=0xffffffff;
+ for(var i=0;i<bytes.length;i++){crc^=bytes[i];for(var j=0;j<8;j++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)}
+ return (crc^0xffffffff)>>>0
+}
+function makeProofZip(entries){
+ var enc=new TextEncoder(),parts=[],central=[],offset=0,centralSize=0;
+ function header(size){var arr=new Uint8Array(size),view=new DataView(arr.buffer);return {arr:arr,u16:function(p,v){view.setUint16(p,v,true)},u32:function(p,v){view.setUint32(p,v,true)}}}
+ if(!entries.length||entries.length>65535)throw new Error('Quantidade de arquivos inválida para ZIP.');
+ entries.forEach(function(entry){
+  var name=enc.encode(entry.name),data=entry.data,crc=proofZipCRC(data),size=data.length;
+  if(size>0xffffffff||offset+size+name.length+30>0xffffffff)throw new Error('Arquivo ZIP excede o limite de 4 GB.');
+  var local=header(30);local.u32(0,0x04034b50);local.u16(4,20);local.u16(6,0x0800);local.u16(12,33);local.u32(14,crc);local.u32(18,size);local.u32(22,size);local.u16(26,name.length);
+  parts.push(local.arr,name,data);
+  var c=header(46);c.u32(0,0x02014b50);c.u16(4,20);c.u16(6,20);c.u16(8,0x0800);c.u16(14,33);c.u32(16,crc);c.u32(20,size);c.u32(24,size);c.u16(28,name.length);c.u32(42,offset);
+  central.push(c.arr,name);centralSize+=46+name.length;offset+=30+name.length+size
+ });
+ var end=header(22);end.u32(0,0x06054b50);end.u16(8,entries.length);end.u16(10,entries.length);end.u32(12,centralSize);end.u32(16,offset);
+ return parts.concat(central,[end.arr])
+}
+async function downloadMonthlyProofZip(k,notify){
+ if(currentRole!=='admin'||!session||!session.user)throw new Error('Exportação restrita ao administrador.');
+ if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(k))throw new Error('Selecione uma competência válida.');
+ var uid=session.user.id;
+ function ensureSession(){if(!session||!session.user||session.user.id!==uid||currentRole!=='admin')throw new Error('Sessão encerrada. Entre novamente.')}
+ var year=k.slice(0,4),month=proofZipMonths[Number(k.slice(5))-1],next=Number(k.slice(5))===12?(Number(year)+1)+'-01':year+'-'+String(Number(k.slice(5))+1).padStart(2,'0');
+ var charges=[],pageSize=200;
+ for(var at=0;;at+=pageSize){
+  ensureSession();
+  var batch=await request('/rest/v1/cobrancas?select=id,contrato_id,imovel_id,inquilino_id,comprovante_path,comprovante_nome,comprovante_tipo&competencia=gte.'+k+'-01&competencia=lt.'+next+'-01&comprovante_path=not.is.null&order=id.asc&limit='+pageSize+'&offset='+at,{headers:authHeaders(session.access_token)});
+  if(!Array.isArray(batch))throw new Error('Não foi possível consultar os comprovantes.');
+  charges=charges.concat(batch.filter(function(c){return !!c.comprovante_path}));
+  if(batch.length<pageSize)break
+ }
+ if(!charges.length)throw new Error('Nenhum comprovante anexado nesta competência.');
+ var lookup=await Promise.all(['imoveis','inquilinos','contratos'].map(dbGet)),ims=lookup[0],tenants=lookup[1],contracts=lookup[2],entries=[],names=new Set();
+ for(var i=0;i<charges.length;i++){
+  ensureSession();
+  var c=charges[i],ct=contracts.find(function(x){return x.id===c.contrato_id}),im=ims.find(function(x){return x.id===(c.imovel_id||(ct&&ct.imovel_id))}),tenant=tenants.find(function(x){return x.id===(c.inquilino_id||(ct&&ct.inquilino_id))});
+  if(!im||!tenant||!im.endereco||!tenant.nome)throw new Error('Há comprovante sem endereço ou inquilino identificado. Confira o cadastro antes de exportar.');
+  var address=proofZipPart([im.endereco,im.numero].filter(Boolean).join(', ')),prefix=year+'/'+month+'/'+address+'/'+proofZipPart(tenant.nome)+'/',base=proofZipPart(c.comprovante_nome||c.comprovante_path.split('/').pop()),name=prefix+base,number=2;
+  while(names.has(name.toLowerCase())){var dot=base.lastIndexOf('.');name=prefix+(dot>0?base.slice(0,dot)+' ('+number+')'+base.slice(dot):base+' ('+number+')');number++}
+  names.add(name.toLowerCase());
+  notify('Baixando comprovante '+(i+1)+' de '+charges.length+'...');
+  var response=await fetch(SUPA_URL+'/storage/v1/object/authenticated/comprovantes/'+c.comprovante_path.split('/').map(encodeURIComponent).join('/'),{headers:{apikey:KEY,Authorization:'Bearer '+session.access_token}});
+  if(!response.ok)throw new Error('Falha ao baixar o comprovante '+(i+1)+'. Nenhum ZIP incompleto foi gerado.');
+  var data=new Uint8Array(await response.arrayBuffer());if(!data.length)throw new Error('Comprovante vazio. Nenhum ZIP incompleto foi gerado.');
+  entries.push({name:name,data:data})
+ }
+ ensureSession();notify('Organizando pastas e conferindo arquivos...');
+ var blob=new Blob(makeProofZip(entries),{type:'application/zip'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+ a.href=url;a.download='Comprovantes_Matos_'+month+'_'+year+'.zip';document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url)},60000);
+ return entries.length
+}
+
 async function simpleReports(){
  var k=window._simpleReportMonth||isoMonth(),rows=await ledgerData(k);window._simpleReportMonth=k;
  var paid=rows.filter(function(r){return r.status==='pago'}),pending=rows.filter(function(r){return r.status==='pendente'});
@@ -625,7 +686,7 @@ async function simpleReports(){
   var id=r.charge.id,n=numbers[id],kind=String(r.charge.comprovante_tipo||'').indexOf('pdf')>=0?'PDF':'Imagem';
   return '<article class="proof-gallery-card"><div class="proof-gallery-icon" aria-hidden="true">'+(kind==='PDF'?'PDF':'IMG')+'</div><div class="proof-gallery-content"><span>Comprovante '+esc(n)+' · '+kind+'</span><b>'+esc(r.tenant&&r.tenant.nome||'Inquilino não informado')+'</b><small>'+esc(r.property&&r.property.nome||'Imóvel não informado')+' · '+money(r.paid)+'</small><small>Pagamento: '+(r.charge.data_pagamento?dateBR(r.charge.data_pagamento):'data não informada')+'</small></div><button type="button" class="btn secondary proof-gallery-action" data-proof-id="'+esc(id)+'">Visualizar</button></article>'
  }).join('')+'</div></section>':'<div class="report-no-files" role="note">Nenhum comprovante foi anexado aos pagamentos desta competência.</div>';
- E('content').innerHTML='<div id="printArea" class="matos-monthly-report"><div class="simple-toolbar report-topbar"><div><h2>Relatório mensal</h2><p>Referência '+esc(k)+' · demonstrativo de aluguéis e comprovantes.</p></div><div class="report-actions"><div class="report-export-controls"><label class="report-month-label">Competência'+monthPicker('simpleReportMonth',k)+'</label><button id="simplePrintCompact" class="btn primary" type="button">Baixar PDF compacto</button><button id="simplePrint" class="btn secondary" type="button">Baixar PDF completo com anexos</button><button id="simplePrintTable" class="btn secondary" type="button">Imprimir somente tabela</button></div></div></div>'
+ E('content').innerHTML='<div id="printArea" class="matos-monthly-report"><div class="simple-toolbar report-topbar"><div><h2>Relatório mensal</h2><p>Referência '+esc(k)+' · demonstrativo de aluguéis e comprovantes.</p></div><div class="report-actions"><div class="report-export-controls"><label class="report-month-label">Competência'+monthPicker('simpleReportMonth',k)+'</label><button id="simplePrintCompact" class="btn primary" type="button">Baixar PDF compacto</button><button id="simplePrint" class="btn secondary" type="button">Baixar PDF completo com anexos</button><button id="simplePrintTable" class="btn secondary" type="button">Imprimir somente tabela</button>'+(currentRole==='admin'?'<button id="simpleProofZip" class="btn secondary" type="button">Baixar comprovantes ZIP</button>':'')+'</div></div></div>'
   +summaryCards(rows)
   +'<div class="report-proof-summary"><div><strong>'+files.length+' comprovante'+(files.length===1?'':'s')+' anexado'+(files.length===1?'':'s')+'</strong><span>PDF compacto: dois documentos por página, cada um com inquilino, imóvel e valor. Os arquivos originais são preservados como anexos internos.</span></div><div><strong>'+paid.length+' pago'+(paid.length===1?'':'s')+' · '+pending.length+' pendente'+(pending.length===1?'':'s')+'</strong><span>Datas não cadastradas aparecem como “Não informada”.</span></div></div>'
   +'<div class="report-export-explanation" role="note"><b>Compacto (recomendado):</b> reduz as páginas e inclui os arquivos originais dentro do PDF. Para abrir esses arquivos diretamente, use um leitor que suporte anexos PDF. <b>Completo:</b> mantém todas as páginas dos comprovantes no tamanho original, ideal para impressão e conferência detalhada.</div>'
@@ -634,6 +695,13 @@ async function simpleReports(){
   +'<p class="report-footnote">Observação: dados financeiros são apresentados conforme os lançamentos da competência selecionada. A ausência de data de pagamento não significa ausência de quitação.</p></div>';
  E('simpleReportMonth').onchange=function(){window._simpleReportMonth=this.value;simpleReports()};
  E('simplePrintTable').onclick=function(){window.print()};
+ if(E('simpleProofZip'))E('simpleProofZip').onclick=async function(){
+  var btn=this,msg=E('reportExportStatus');btn.disabled=true;
+  function progress(message){if(msg&&msg.isConnected)msg.textContent=message}
+  try{progress('Consultando comprovantes da competência...');var total=await downloadMonthlyProofZip(k,progress);progress('ZIP gerado com '+total+' comprovantes originais, organizados por endereço e inquilino.')}
+  catch(e){progress('Não foi possível gerar o ZIP: '+e.message)}
+  finally{btn.disabled=false}
+ };
  async function gerarRelatorio(modo){
   var compact=E('simplePrintCompact'),full=E('simplePrint'),msg=E('reportExportStatus');
   compact.disabled=true;full.disabled=true;
