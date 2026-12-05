@@ -783,7 +783,7 @@ window.MatosSettings={
 
 
 function canViewManagementFee(role,superadmin){
- return (role==='admin'&&superadmin===true)||role==='proprietario'||role==='proprietario_consulta'
+ return role==='admin'||role==='proprietario'||role==='proprietario_consulta'
 }
 function managementFeeRows(charges,properties,contracts,tenants,owners,month){
  var index=function(list){return new Map((list||[]).map(function(x){return [x.id,x]}))};

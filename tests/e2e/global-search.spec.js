@@ -433,7 +433,11 @@ test('repasse à gestão fica disponível ao superadministrador', async ({ page 
   await openAccount(page, 'admin', true);
   await expect(page.locator('[data-page="Repasse à gestão"]')).toBeAttached();
 });
-test('administrador operacional não vê repasse à gestão', async ({ page }) => {
+test('administrador operacional consulta repasse à gestão', async ({ page }) => {
   await openAccount(page, 'admin');
-  await expect(page.locator('[data-page="Repasse à gestão"]')).toHaveCount(0);
+  await expect(page.locator('[data-page="Repasse à gestão"]')).toBeAttached();
+  await page.evaluate(() => window.goQuick('Repasse à gestão'));
+  await page.locator('#managementFeeMonth').fill('2026-11');
+  await expect(page.locator('#managementFeeReceived')).toContainText('3.800,00');
+  await expect(page.locator('#managementFeeDue')).toContainText('190,00');
 });

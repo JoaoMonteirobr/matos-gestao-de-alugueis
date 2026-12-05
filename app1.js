@@ -6,7 +6,7 @@ var SITE='https://gestao-alugueis-jp.vercel.app';
 var page='Dashboard',session=null,cache={},currentRole='visitante',currentProfile=null;
 var matosIsSuperAdmin=false;
 var adminMenus=['Dashboard','Imóveis','Proprietários','Inquilinos','Contratos','Cobranças','IPTU','Financeiro','Relatórios','Manutenção','Acessos','Configurações'];
-var operatorMenus=['Dashboard','Cadastros','Inquilinos','Pagamentos','Relatórios','Alertas'];
+var operatorMenus=['Dashboard','Cadastros','Inquilinos','Pagamentos','Relatórios','Repasse à gestão','Alertas'];
 var ownerMenus=['Dashboard','Imóveis','Inquilinos','Contratos','Cobranças','IPTU','Financeiro','Relatórios','Manutenção'];
 var tenantMenus=['Dashboard','Imóveis','Contratos','Cobranças','IPTU','Manutenção'];
 var consultaMenus=['Dashboard','Cadastros','Inquilinos','Contratos','Pagamentos','IPTU','Chamados','Financeiro','Repasses','Gastos','Documentos','Vistorias','Relatórios'];
