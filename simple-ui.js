@@ -725,7 +725,7 @@ async function simpleReports(){
 // Centraliza cadastros técnicos e configurações administrativas.
 // Os cartões de Configurações usam o módulo vivo, nunca uma cópia de innerHTML:
 // copiar HTML descarta eventos de pesquisa, edição, exclusão e formulários.
-var settingsSections=['Imóveis','Inquilinos','Contratos','Proprietários','Acessos','Minha senha'];
+var settingsSections=['Imóveis','Inquilinos','Contratos','Proprietários','Acessos','Minha senha','Google Drive'];
 var settingsActive=null;
 var settingsRenderId=0;
 var settingsCards=[
@@ -734,7 +734,8 @@ var settingsCards=[
  ['Contratos','Prazos, reajustes, garantias e valores','file-text'],
  ['Proprietários','Dados cadastrais, telefone, repasses e contato','user-round'],
  ['Acessos','Login por telefone ou e-mail, permissões e senhas','shield-check'],
- ['Minha senha','Alterar minha senha com confirmação da senha atual','key-round']
+ ['Minha senha','Alterar minha senha com confirmação da senha atual','key-round'],
+ ['Google Drive','Autorizar e validar a integração documental (sincronização desativada)','folder-lock']
 ];
 async function settingsHub(){
  if(!matosIsSuperAdmin){E('content').innerHTML='<div class="notice err">Configurações reservadas ao responsável pelo sistema.</div>';return}
@@ -757,7 +758,8 @@ async function renderSettingsSection(){
  if(!C)return;
  C.innerHTML='<div class="panel">Carregando '+esc(section)+'...</div>';
  try{
-  if(section==='Minha senha')await window.MatosMasterSecurity.passwordPanel();
+  if(section==='Google Drive')await window.MatosDrivePanel.mount(C);
+  else if(section==='Minha senha')await window.MatosMasterSecurity.passwordPanel();
   else if(section==='Acessos')await accesses();
   else if(section==='Contratos')await contractsPage();
   else await modulePage();
