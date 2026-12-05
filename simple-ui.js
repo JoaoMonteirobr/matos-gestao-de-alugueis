@@ -6,10 +6,10 @@
 // A autorização efetiva permanece no banco e nas funções protegidas.
 var adminBaseMenus=['Dashboard','Cadastros','Inquilinos','Contratos','Pagamentos','IPTU','Chamados','Financeiro','Gastos','Relatórios','Alertas'];
 // O proprietário consulta somente os painéis e relatórios, sem telas de cadastro.
-var consultaMenus=['Dashboard','Relatórios','Alertas'];
+var consultaMenus=['Dashboard','Relatórios','Repasse à gestão','Alertas'];
 if(typeof window!=='undefined')window.consultaMenus=consultaMenus;
-var adminMain=adminBaseMenus.concat(['Acessos','Configurações']);
-var ownerMain=['Dashboard','Relatórios','Alertas'];
+var adminMain=adminBaseMenus.slice();adminMain.splice(adminMain.indexOf('Relatórios')+1,0,'Repasse à gestão');adminMain=adminMain.concat(['Acessos','Configurações']);
+var ownerMain=['Dashboard','Relatórios','Repasse à gestão','Alertas'];
 var tenantMain=['Dashboard','Pagamentos','IPTU','Chamados','Alertas'];
 adminMenus=adminMain; ownerMenus=ownerMain; tenantMenus=tenantMain;
 // Liga cada tela simplificada à tabela correspondente no banco.
@@ -781,6 +781,86 @@ window.MatosSettings={
  getActive:function(){return settingsActive}
 };
 
+
+function canViewManagementFee(role,superadmin){
+ return (role==='admin'&&superadmin===true)||role==='proprietario'||role==='proprietario_consulta'
+}
+function managementFeeRows(charges,properties,contracts,tenants,owners,month){
+ var index=function(list){return new Map((list||[]).map(function(x){return [x.id,x]}))};
+ var im=index(properties),ct=index(contracts),tn=index(tenants),ow=index(owners),seen=new Set(),rows=[];
+ (charges||[]).forEach(function(c){
+  if(!c.id||seen.has(c.id)||String(c.competencia||'').slice(0,7)!==month)return;
+  var cents=Math.round(Number(c.valor_pago)*100);
+  if(!Number.isSafeInteger(cents)||cents<=0)return;
+  seen.add(c.id);
+  var contract=ct.get(c.contrato_id),property=im.get(c.imovel_id||(contract&&contract.imovel_id)),tenant=tn.get(c.inquilino_id||(contract&&contract.inquilino_id)),ownerId=property&&property.proprietario_id||'',owner=ow.get(ownerId);
+  rows.push({id:c.id,cents:cents,property:property,tenant:tenant,ownerId:ownerId,ownerName:owner&&owner.nome||(ownerId?'Proprietário vinculado':'Sem proprietário vinculado'),date:c.data_pagamento||null})
+ });
+ return rows.sort(function(a,b){return String(a.ownerName).localeCompare(String(b.ownerName),'pt-BR')||String(a.property&&a.property.nome||'').localeCompare(String(b.property&&b.property.nome||''),'pt-BR',{numeric:true})||String(a.id).localeCompare(String(b.id))})
+}
+function managementFeeTotals(rows){
+ var cents=rows.reduce(function(total,r){return total+r.cents},0);
+ return {received:cents,fee:Math.round(cents/20),count:rows.length,noDate:rows.filter(function(r){return !r.date}).length,unlinked:rows.filter(function(r){return !r.ownerId}).length}
+}
+var managementFeeState={month:null,owner:'all',identity:null},managementFeePageId=0;
+async function managementFeePage(){
+ var C=E('content');
+ if(!C||!session||!session.user||!canViewManagementFee(currentRole,matosIsSuperAdmin))return;
+ var uid=session.user.id,role=currentRole,superadmin=matosIsSuperAdmin,id=++managementFeePageId;
+ if(managementFeeState.identity!==uid)managementFeeState={month:null,owner:'all',identity:uid};
+ var today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Rio_Branco',year:'numeric',month:'2-digit'}).formatToParts(new Date());
+ var localMonth=today.find(function(p){return p.type==='year'}).value+'-'+today.find(function(p){return p.type==='month'}).value;
+ var k=managementFeeState.month||localMonth;
+ if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(k))k=localMonth;
+ managementFeeState.month=k;
+ function valid(){return !!(session&&session.user&&session.user.id===uid&&currentRole===role&&matosIsSuperAdmin===superadmin&&canViewManagementFee(currentRole,matosIsSuperAdmin)&&C.isConnected&&E('content')===C&&page==='Repasse à gestão'&&id===managementFeePageId)}
+ function amount(cents){return money(cents/100)}
+ function monthTitle(value){var p=value.split('-');return new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(Date.UTC(Number(p[0]),Number(p[1])-1,1)))}
+ function top(){return '<div class="simple-toolbar"><div><span class="portfolio-eyebrow">Remuneração da administração</span><h2>Repasse à gestão de aluguéis</h2><p>Consulte a taxa de administração de 5% dos aluguéis recebidos por competência.</p></div><label class="management-fee-month"><span>Competência</span>'+monthPicker('managementFeeMonth',k)+'</label></div>'}
+ function bindMonth(){E('managementFeeMonth').onchange=function(){if(this.value){managementFeeState.month=this.value;managementFeeState.owner='all';managementFeePage()}}}
+ C.innerHTML='<div class="management-fee">'+top()+'<div class="panel" role="status">Consultando os recebimentos...</div></div>';
+ bindMonth();
+ async function list(table,fields,filter){
+  var all=[],limit=200;
+  for(var offset=0;;offset+=limit){
+   if(!valid())throw new Error('Consulta interrompida.');
+   var batch=await request('/rest/v1/'+table+'?select='+fields+(filter||'')+'&order=id.asc&limit='+limit+'&offset='+offset,{headers:authHeaders(session.access_token)});
+   if(!Array.isArray(batch))throw new Error('Resposta inválida ao consultar '+table+'.');
+   all=all.concat(batch);if(batch.length<limit)return all
+  }
+ }
+ var next=Number(k.slice(5))===12?(Number(k.slice(0,4))+1)+'-01':k.slice(0,4)+'-'+String(Number(k.slice(5))+1).padStart(2,'0');
+ try{
+  var results=await Promise.all([
+   list('cobrancas','id,competencia,valor_pago,data_pagamento,imovel_id,inquilino_id,contrato_id','&competencia=gte.'+k+'-01&competencia=lt.'+next+'-01&valor_pago=gt.0'),
+   list('imoveis','id,nome,endereco,numero,complemento,proprietario_id'),
+   list('contratos','id,imovel_id,inquilino_id'),
+   list('inquilinos','id,nome'),
+   list('proprietarios','id,nome')
+  ]);
+  if(!valid())return;
+  var rows=managementFeeRows(results[0],results[1],results[2],results[3],results[4],k);
+  var canFilter=role!=='proprietario',owners=new Map();
+  results[4].forEach(function(o){owners.set(o.id,o.nome)});
+  rows.forEach(function(r){if(r.ownerId&&!owners.has(r.ownerId))owners.set(r.ownerId,r.ownerName)});
+  if(managementFeeState.owner!=='all'&&managementFeeState.owner!=='unlinked'&&!owners.has(managementFeeState.owner))managementFeeState.owner='all';
+  function render(){
+   if(!valid())return;
+   var selected=canFilter?managementFeeState.owner:'all',visible=rows.filter(function(r){return selected==='all'||(selected==='unlinked'?!r.ownerId:r.ownerId===selected)}),totals=managementFeeTotals(visible);
+   var filter=canFilter?'<label class="management-fee-owner"><span>Proprietário</span><select class="inp" id="managementFeeOwner"><option value="all">Todos os proprietários</option>'+Array.from(owners.entries()).sort(function(a,b){return String(a[1]).localeCompare(String(b[1]),'pt-BR')}).map(function(o){return '<option value="'+esc(o[0])+'"'+(selected===o[0]?' selected':'')+'>'+esc(o[1])+'</option>'}).join('')+(rows.some(function(r){return !r.ownerId})?'<option value="unlinked"'+(selected==='unlinked'?' selected':'')+'>Sem proprietário vinculado</option>':'')+'</select></label>':'';
+   var cards='<div class="management-fee-cards"><div class="simple-card"><span>Aluguéis recebidos</span><b id="managementFeeReceived">'+amount(totals.received)+'</b><small>'+totals.count+' lançamento(s) com recebimento</small></div><div class="simple-card"><span>Taxa de administração</span><b>5%</b><small>Sobre o valor efetivamente recebido</small></div><div class="simple-card management-fee-due"><span>Valor a repassar à gestão</span><b id="managementFeeDue">'+amount(totals.fee)+'</b><small>'+esc(monthTitle(k))+'</small></div></div>';
+   var detail=visible.map(function(r){var im=r.property||{};return '<tr><td><b>'+esc(im.nome||'Imóvel não identificado')+'</b><div class="muted">'+esc([im.endereco,im.numero,im.complemento].filter(Boolean).join(', '))+'</div></td><td>'+esc(r.ownerName)+'</td><td>'+esc(r.tenant&&r.tenant.nome||'Não informado')+'</td><td>'+(r.date?dateBR(r.date):'Não informada')+'</td><td class="management-fee-money">'+amount(r.cents)+'</td></tr>'}).join('');
+   C.innerHTML='<div class="management-fee matos-portfolio">'+top()+filter+cards+'<div class="notice management-fee-note"><b>Critério:</b> 5% do total registrado como recebido na competência selecionada, incluindo recebimentos parciais. Pagamentos antecipados ou atrasados permanecem na competência do aluguel. IPTU, gastos e lançamentos de outras telas não entram na base. O demonstrativo é atualizado a cada consulta e não registra transferências.'+(totals.noDate?' <br>'+totals.noDate+' lançamento(s) sem data de pagamento registrada: confira no relatório.':'')+(totals.unlinked?' <br>'+totals.unlinked+' lançamento(s) sem proprietário vinculado: regularize o cadastro.':'')+'</div><section class="panel simple-panel"><div class="panel-title"><h3>Composição do repasse</h3><span class="muted">'+esc(monthTitle(k))+'</span></div><div class="tablewrap"><table class="table portfolio-table management-fee-table"><thead><tr><th>Imóvel</th><th>Proprietário</th><th>Inquilino</th><th>Pago em</th><th>Recebido</th></tr></thead><tbody>'+(detail||'<tr><td colspan="5" class="empty">Nenhum aluguel recebido nesta competência.</td></tr>')+'</tbody><tfoot><tr><th colspan="4">Total recebido</th><th class="management-fee-money">'+amount(totals.received)+'</th></tr><tr><th colspan="4">Repasse à empresa de gestão (5%)</th><th class="management-fee-money">'+amount(totals.fee)+'</th></tr></tfoot></table></div></section></div>';
+   bindMonth();if(E('managementFeeOwner')){E('managementFeeOwner').value=selected;E('managementFeeOwner').onchange=function(){managementFeeState.owner=this.value;render()}}
+  }
+  render()
+ }catch(error){
+  if(!valid())return;
+  C.innerHTML='<div class="management-fee">'+top()+'<div class="notice err">Não foi possível consultar o repasse: '+esc(error.message)+'</div><button type="button" id="managementFeeRetry" class="btn secondary">Tentar novamente</button></div>';
+  bindMonth();E('managementFeeRetry').onclick=managementFeePage
+ }
+}
+
 // Guarda o carregador original e direciona as novas telas sem apagar funções legadas.
 var originalLoad=window.load||load;
 load=async function(){
@@ -794,6 +874,7 @@ load=async function(){
   if(page==='Pagamentos')return paymentsPage();
   if(page==='Chamados')return callsPage();
   if(page==='Relatórios')return simpleReports();
+  if(page==='Repasse à gestão'){if(!canViewManagementFee(currentRole,matosIsSuperAdmin)){page='Dashboard';return shell()}return managementFeePage()}
   if(page==='Configurações'&&matosIsSuperAdmin)return settingsHub();
   return originalLoad.apply(this,arguments)
  }catch(e){C.innerHTML='<div class="notice err">'+esc(e.message)+'</div>'}
@@ -806,5 +887,5 @@ window.shell=shell;
 // Define os ícones usados no menu lateral simplificado.
 // Expõe o agrupamento por endereço para outras telas (ex.: Gastos) usarem o mesmo critério.
 window.MatosLocation={key:locationKey,label:locationLabel,category:unitCategory};
-var oldIcon=window.navIcon||navIcon;navIcon=function(x){var m={'Dashboard':'⌂','Cadastros':'＋','Contratos':'▤','Pagamentos':'$','IPTU':'⌑','Chamados':'◇','Relatórios':'▥','Acessos':'♙','Configurações':'⚙'};return m[x]||oldIcon(x)};window.navIcon=navIcon;
+var oldIcon=window.navIcon||navIcon;navIcon=function(x){var m={'Dashboard':'⌂','Cadastros':'＋','Contratos':'▤','Pagamentos':'$','IPTU':'⌑','Chamados':'◇','Relatórios':'▥','Repasse à gestão':'$','Acessos':'♙','Configurações':'⚙'};return m[x]||oldIcon(x)};window.navIcon=navIcon;
 })();

@@ -420,3 +420,20 @@ test('seletor de competência mantém mês e ano completos e calendário em toda
   await page.locator('#simpleReportMonth').fill('2026-11');
   await expect(page.locator('#simpleReportMonth')).toHaveValue('2026-11');
 });
+
+
+test('repasse à gestão calcula 5% dos recebimentos da competência', async ({ page }) => {
+  await openAccount(page, 'proprietario_consulta');
+  await page.evaluate(() => window.goQuick('Repasse à gestão'));
+  await page.locator('#managementFeeMonth').fill('2026-11');
+  await expect(page.locator('#managementFeeReceived')).toContainText('3.800,00');
+  await expect(page.locator('#managementFeeDue')).toContainText('190,00');
+});
+test('repasse à gestão fica disponível ao superadministrador', async ({ page }) => {
+  await openAccount(page, 'admin', true);
+  await expect(page.locator('[data-page="Repasse à gestão"]')).toBeAttached();
+});
+test('administrador operacional não vê repasse à gestão', async ({ page }) => {
+  await openAccount(page, 'admin');
+  await expect(page.locator('[data-page="Repasse à gestão"]')).toHaveCount(0);
+});
