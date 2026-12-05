@@ -13,7 +13,7 @@ const firebaseConfig = {
 
 firebase.initializeApp(firebaseConfig);
 const messaging = firebase.messaging();
-const CACHE = 'matos-public-shell-v5';
+const CACHE = 'matos-public-shell-v6';
 const SHELL = ['/', '/index.html', '/style.css'];
 const PUBLIC_DESTINATIONS = new Set(['document', 'style', 'script', 'image', 'font', 'manifest']);
 const PRIVATE_PATH_PREFIXES = ['/auth/', '/rest/', '/storage/', '/functions/'];
@@ -55,7 +55,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)))),
+      .then((keys) => Promise.all(keys.filter((key) => key.startsWith('matos-public-shell-') && key !== CACHE).map((key) => caches.delete(key)))),
   );
   self.clients.claim();
 });
@@ -63,7 +63,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (!isPublicAssetRequest(event.request)) return;
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, event.request.mode === 'navigate' || ['script', 'style'].includes(event.request.destination) ? { cache: 'no-cache' } : undefined)
       .then((response) => {
         if (canStoreResponse(response)) {
           const copy = response.clone();

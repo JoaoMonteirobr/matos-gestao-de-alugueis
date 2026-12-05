@@ -1,6 +1,10 @@
 (function(){
 'use strict';
 let installPrompt=null,foregroundBound=false;
+// Solicita atualização de instalações existentes sem cancelar inscrições push nem recarregar o painel.
+if('serviceWorker' in navigator){
+ navigator.serviceWorker.getRegistration('/').then(function(reg){if(reg)return reg.update()}).catch(function(){})
+}
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e});
 window.addEventListener('appinstalled',()=>{installPrompt=null;localStorage.setItem('matos_pwa_installed','1')});
 
@@ -22,7 +26,7 @@ function installHint(){
 }
 async function registerSW(){
  if(!('serviceWorker' in navigator))throw new Error('Service Worker indisponível neste navegador.');
- const reg=await navigator.serviceWorker.register('/sw.js?v=4',{scope:'/'});
+ const reg=await navigator.serviceWorker.register('/sw.js?v=5',{scope:'/'});
  // Aguarda ativação: não força update enquanto o PushManager tenta inscrever.
  await navigator.serviceWorker.ready;
  if(!reg.active)throw new Error('O serviço de notificações ainda está sendo ativado. Reabra o sistema e tente novamente.');

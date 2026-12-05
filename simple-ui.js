@@ -6,10 +6,10 @@
 // A autorização efetiva permanece no banco e nas funções protegidas.
 var adminBaseMenus=['Dashboard','Cadastros','Inquilinos','Contratos','Pagamentos','IPTU','Chamados','Financeiro','Gastos','Relatórios','Alertas'];
 // O proprietário consulta somente os painéis e relatórios, sem telas de cadastro.
-var consultaMenus=['Dashboard','Relatórios','Repasse à gestão','Alertas'];
+var consultaMenus=['Dashboard','Relatórios','Alertas'];
 if(typeof window!=='undefined')window.consultaMenus=consultaMenus;
-var adminMain=adminBaseMenus.slice();adminMain.splice(adminMain.indexOf('Relatórios')+1,0,'Repasse à gestão');adminMain=adminMain.concat(['Acessos','Configurações']);
-var ownerMain=['Dashboard','Relatórios','Repasse à gestão','Alertas'];
+var adminMain=adminBaseMenus.concat(['Acessos','Configurações']);
+var ownerMain=['Dashboard','Relatórios','Alertas'];
 var tenantMain=['Dashboard','Pagamentos','IPTU','Chamados','Alertas'];
 adminMenus=adminMain; ownerMenus=ownerMain; tenantMenus=tenantMain;
 // Liga cada tela simplificada à tabela correspondente no banco.

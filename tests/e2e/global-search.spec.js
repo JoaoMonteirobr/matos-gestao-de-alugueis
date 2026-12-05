@@ -441,3 +441,18 @@ test('administrador operacional consulta repasse à gestão', async ({ page }) =
   await expect(page.locator('#managementFeeReceived')).toContainText('3.800,00');
   await expect(page.locator('#managementFeeDue')).toContainText('190,00');
 });
+
+
+test('menu final inclui repasse uma única vez após relatórios para todos os perfis autorizados', async ({ page }) => {
+  await openAccount(page, 'admin', true);
+  const result = await page.evaluate(() => {
+    const menu = document.querySelector('.side');
+    const links = Array.from(menu.querySelectorAll('[data-page]')).map(el => el.dataset.page);
+    return { links, operator: matosMenuForRole('admin', false), owner: matosMenuForRole('proprietario', false), consultation: matosMenuForRole('proprietario_consulta', false), tenant: matosMenuForRole('inquilino', false) };
+  });
+  for (const links of [result.links, result.operator, result.owner, result.consultation]) {
+    expect(links.filter(x => x === 'Repasse à gestão')).toHaveLength(1);
+    expect(links.indexOf('Repasse à gestão')).toBe(links.indexOf('Relatórios') + 1);
+  }
+  expect(result.tenant).not.toContain('Repasse à gestão');
+});
