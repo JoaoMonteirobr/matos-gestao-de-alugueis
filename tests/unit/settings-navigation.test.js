@@ -68,7 +68,7 @@ describe('Configurações: cadastros e segurança do responsável', () => {
     const { ctx, dom } = sandbox();
     await ctx.load();
     const sections = [...dom.window.document.querySelectorAll('[data-config]')].map((el) => el.dataset.config);
-    expect(sections).toEqual(['Imóveis', 'Inquilinos', 'Contratos', 'Proprietários', 'Acessos', 'Minha senha']);
+    expect(sections).toEqual(['Imóveis', 'Inquilinos', 'Contratos', 'Proprietários', 'Acessos', 'Minha senha', 'Google Drive']);
     expect(js).not.toContain("var html=E('content').innerHTML");
     expect(js).toContain("C.insertBefore(toolbar,C.firstChild)");
   });
@@ -94,7 +94,7 @@ describe('Configurações: cadastros e segurança do responsável', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(ctx.page).toBe('Configurações');
     expect(ctx.MatosSettings.getActive()).toBeNull();
-    expect(dom.window.document.querySelectorAll('[data-config]').length).toBe(6);
+    expect(dom.window.document.querySelectorAll('[data-config]').length).toBe(7);
   });
 
   it.each(['Inquilinos', 'Contratos', 'Proprietários'])(
@@ -156,7 +156,7 @@ describe('Configurações: cadastros e segurança do responsável', () => {
     expect(enhancements).toContain('if(current&&vals.indexOf(current)<0)vals.push(current)');
     expect(app2).toContain("'Imóveis':'imóvel'");
     expect(app2).toContain("'Contratos':'contrato'");
-    expect(html).toContain('/simple-ui.js?v=26');
+    expect(html).toContain('/simple-ui.js?v=33');
     expect(html).toContain('/app2.js?v=20261113-3');
     expect(html).toContain('/enhancements.js?v=20261108-2');
   });
