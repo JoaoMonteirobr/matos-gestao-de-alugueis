@@ -154,7 +154,7 @@ Deno.serve(async(req)=>{
    await db("drive_oauth_credentials","on_conflict=user_id","POST",{user_id:s.user_id,refresh_cipher:await seal(t.refresh_token,"refresh:"+s.user_id),root_verified:verified,scope:SCOPE,updated_at:new Date().toISOString()},"resolution=merge-duplicates,return=minimal");
    return plain(req,verified?"Autorização recebida; pasta Matos verificada. Sincronização permanece desativada.":"Autorização recebida; acesso à pasta Matos ainda não confirmado. Será necessário autorizá-la individualmente. Sincronização permanece desativada.");
   }
-  if(!["start","status","verify","picker","audit-folders"].includes(action||"")||!["GET","POST"].includes(req.method))return json(req,{error:"not_found"},404);
+  if(!["start","status","verify","picker","picker-folders","audit-folders"].includes(action||"")||!["GET","POST"].includes(req.method))return json(req,{error:"not_found"},404);
   if((action==="status"&&req.method!=="GET")||(action!=="status"&&req.method!=="POST"))return json(req,{error:"method_not_allowed"},405);
   const origin=req.headers.get("Origin");
   if(origin&&!allowedOrigins().includes(origin))return json(req,{error:"origin_not_allowed"},403);
@@ -172,18 +172,26 @@ Deno.serve(async(req)=>{
   const row=rows?.[0];
   if(!row)return json(req,{authorized:false,root_verified:false,picker_configured:pickerReady(),sync_enabled:false},action==="audit-folders"?409:200);
   if(action==="status")return json(req,{authorized:true,root_verified:row.root_verified,updated_at:row.updated_at,picker_configured:pickerReady(),sync_enabled:false});
-  if(action==="picker" && (!origin || !allowedOrigins().includes(origin)))return json(req,{error:"origin_not_allowed"},403);
-  if(action==="picker" && !pickerReady())return json(req,{error:"picker_not_configured"},503);
+  if((action==="picker"||action==="picker-folders") && (!origin || !allowedOrigins().includes(origin)))return json(req,{error:"origin_not_allowed"},403);
+  if((action==="picker"||action==="picker-folders") && !pickerReady())return json(req,{error:"picker_not_configured"},503);
   const t=await token({refresh_token:await unseal(row.refresh_cipher,"refresh:"+user),grant_type:"refresh_token"});
   if(action==="audit-folders") {
    if(!origin||!allowedOrigins().includes(origin))return json(req,{error:"origin_not_allowed"},403);
    return json(req,await auditPropertyFolders(t.access_token));
   }
-  if(action==="picker") {
+  if(action==="picker"||action==="picker-folders") {
    if(t.scope && t.scope!==SCOPE)return json(req,{error:"unexpected_scope"},403);
    if(!Number.isInteger(t.expires_in)||t.expires_in<1||t.expires_in>7200)return json(req,{error:"unexpected_expiration"},502);
    // Picker requires an access token in the browser. Never return the refresh token, service role, or client secret.
-   return json(req,{authorized:true,root_id:root,app_id:env("GOOGLE_CLOUD_PROJECT_NUMBER"),developer_key:env("GOOGLE_PICKER_API_KEY"),access_token:t.access_token,expires_in:t.expires_in,sync_enabled:false});
+   let folder_ids:string[]|undefined;
+   if(action==="picker-folders"){
+    if(!await rootAllowed(t.access_token))return json(req,{error:"root_unverified"},403);
+    const links=await db("drive_imoveis","select=drive_folder_id,drive_parent_id,drive_cadastro_id&limit=101") as PropertyLink[];
+    if(!Array.isArray(links)||links.length===0||links.length>100)throw new Error("invalid links");
+    if(links.some(x=>![x.drive_folder_id,x.drive_parent_id,x.drive_cadastro_id].every(folderIdOk)||new Set([root,x.drive_folder_id,x.drive_parent_id,x.drive_cadastro_id]).size!==4))throw new Error("invalid mapped folders");
+    folder_ids=[...new Set(links.flatMap(x=>[x.drive_cadastro_id,x.drive_parent_id,x.drive_folder_id]))];
+   }
+   return json(req,{authorized:true,root_id:root,app_id:env("GOOGLE_CLOUD_PROJECT_NUMBER"),developer_key:env("GOOGLE_PICKER_API_KEY"),access_token:t.access_token,expires_in:t.expires_in,folder_ids,sync_enabled:false});
   }
   const verified=await rootAllowed(t.access_token);
   await db("drive_oauth_credentials",new URLSearchParams({user_id:"eq."+user,updated_at:"eq."+row.updated_at}).toString(),"PATCH",{root_verified:verified,updated_at:new Date().toISOString()},"return=minimal");
