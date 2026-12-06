@@ -62,7 +62,7 @@ describe('Google Drive: segurança do painel de homologação', () => {
       expect.objectContaining({ method: 'GET', cache: 'no-store', credentials: 'omit', redirect: 'error' }),
     );
     expect(container.textContent).toContain('Sincronização desativada.');
-    expect(container.querySelectorAll('button')).toHaveLength(4);
+    expect(container.querySelectorAll('button')).toHaveLength(5);
     expect(container.querySelector('a').hasAttribute('href')).toBe(false);
   });
   it('valida URL do Google, callback, escopo e PKCE', () => {
@@ -145,5 +145,20 @@ describe('Google Picker: seleção limitada à pasta configurada', () => {
     await expect(api.call('picker', snapshot)).resolves.toEqual(config);
     expect(context.fetch).toHaveBeenCalledWith(base + '/functions/v1/drive-oauth/picker',
       expect.objectContaining({ method: 'POST', cache: 'no-store', credentials: 'omit', redirect: 'error' }));
+  });
+});
+
+describe('Auditoria de pastas vinculadas', () => {
+  it('nega auditoria ao administrador operacional sem requisição', async () => {
+    const {context, api} = setup('admin', false);
+    await expect(api.call('audit-folders', snapshot)).rejects.toThrow();
+    expect(context.fetch).not.toHaveBeenCalled();
+  });
+  it('envia somente POST autenticado, sem IDs arbitrários no corpo', async () => {
+    const {context, api} = setup();
+    context.fetch.mockResolvedValueOnce({ok:true,json:async()=>({folders:[{code:'TEST-01',status:'sem_acesso'}],sync_enabled:false})});
+    await expect(api.call('audit-folders', snapshot)).resolves.toMatchObject({sync_enabled:false});
+    expect(context.fetch).toHaveBeenCalledWith(base+'/functions/v1/drive-oauth/audit-folders',expect.objectContaining({method:'POST',cache:'no-store',credentials:'omit'}));
+    expect(context.fetch.mock.calls[0][1].body).toBeUndefined();
   });
 });
