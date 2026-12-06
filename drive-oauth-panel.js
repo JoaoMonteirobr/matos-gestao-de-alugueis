@@ -2,7 +2,7 @@
 function createDrivePanel(env) {
   "use strict";
   const scope="https://www.googleapis.com/auth/drive.file";
-  const actions={status:"GET",start:"POST",verify:"POST",picker:"POST","picker-folders":"POST","audit-folders":"POST"};
+  const actions={status:"GET",start:"POST",verify:"POST",picker:"POST","picker-folders":"POST","audit-folders":"POST","receipt-preview":"POST"};
   function identity(){
     const s=env.session();
     return s&&s.role==="admin"&&s.superadmin===true&&typeof s.id==="string"&&s.id&&typeof s.token==="string"&&s.token?s:null;
@@ -44,14 +44,14 @@ function createDrivePanel(env) {
     const state=doc.createElement("p");state.setAttribute("role","status");state.setAttribute("aria-live","polite");
     const controls=doc.createElement("div");controls.className="telegram-actions";
     const button=(label)=>{const b=doc.createElement("button");b.type="button";b.className="btn secondary";b.textContent=label;controls.append(b);return b;};
-    const refresh=button("Atualizar situação"),start=button("Conectar conta Google"),verify=button("Validar pasta Matos"),select=button("Selecionar pasta Matos"),audit=button("Conferir permissões dos imóveis"),authorize=button("Autorizar subpastas em lote");
+    const refresh=button("Atualizar situação"),start=button("Conectar conta Google"),verify=button("Validar pasta Matos"),select=button("Selecionar pasta Matos"),audit=button("Conferir permissões dos imóveis"),authorize=button("Autorizar subpastas em lote"),simulate=button("Simular arquivamento de comprovantes");
     const auditOutput=doc.createElement("div");auditOutput.setAttribute("aria-live","polite");
     const link=doc.createElement("a");link.textContent="Abrir autorização do Google";link.className="btn primary";link.target="_blank";link.rel="noopener noreferrer";link.hidden=true;controls.append(link);
     box.append(heading,description,state,controls,auditOutput);container.replaceChildren(box);
     let busy=false,expiry=0,timer;
     function alive(){return same(s)&&env.active(container)&&box.isConnected;}
     function clearLink(){if(timer)env.clearTimeout(timer);link.removeAttribute("href");link.hidden=true;expiry=0;}
-    function setBusy(value){busy=value;for(const b of [refresh,start,verify,select,audit,authorize])b.disabled=value;}
+    function setBusy(value){busy=value;for(const b of [refresh,start,verify,select,audit,authorize,simulate])b.disabled=value;}
     function report(msg){if(alive())state.textContent=msg;}
     function showStatus(d){
       if(typeof d.authorized!=="boolean"||typeof d.root_verified!=="boolean"||(!d.authorized&&d.root_verified))throw new Error("Resposta de segurança inválida.");
@@ -69,6 +69,20 @@ function createDrivePanel(env) {
           for(const item of d.folders){const li=doc.createElement("li");li.textContent=item.code+" — "+labels[item.status];list.append(li);}
           auditOutput.replaceChildren(heading,list);report("Conferência concluída. Sincronização desativada.");
     }
+    function showReceiptPreview(d){
+      const labels={possivel_duplicado:"Possível duplicidade — conferir conteúdo",pasta_mes_ausente:"Pasta mensal inexistente",aguarda_permissao:"Aguardando validação financeira",revisao:"Revisão necessária"};
+      if(d.mode!=="simulation"||d.inventory_snapshot!==true||!Number.isInteger(d.total)||d.total<0||!Number.isInteger(d.source_count)||d.source_count<0||!Array.isArray(d.items)||d.items.length>100||d.items.some(x=>!Object.hasOwn(labels,x.status)||typeof x.competence!=="string"||!(x.target_path===null||typeof x.target_path==="string")))throw new Error("Resposta de segurança inválida.");
+      const h=doc.createElement("h4");h.textContent="Simulação: "+d.total+" tarefas ativas de "+d.source_count+" cobranças com comprovante";
+      const note=doc.createElement("p");note.textContent="Inventário do Drive obtido anteriormente; possíveis duplicidades não são confirmação de conteúdo. Nenhum arquivo enviado. "+(d.total>d.items.length?"Exibindo os primeiros "+d.items.length+" registros.":"");
+      const list=doc.createElement("ul");
+      for(const item of d.items){
+        const li=doc.createElement("li");
+        const title=doc.createElement("strong");title.textContent=(item.codigo_documental||"Sem vínculo")+" — "+item.competence.slice(0,7)+" — "+labels[item.status];
+        const target=doc.createElement("div");target.textContent=item.target_path||"Destino não definido.";
+        li.append(title,target);list.append(li);
+      }
+      auditOutput.replaceChildren(h,note,list);report("Simulação concluída. Envios automáticos desativados.");
+    }
     async function run(action){
       if(!alive()||busy)return;
       clearLink();setBusy(true);report("Consultando integração…");
@@ -82,6 +96,8 @@ function createDrivePanel(env) {
           link.href=url;link.hidden=false;
           timer=env.setTimeout(clearLink,d.expires_in*1000);
           report("Abra a autorização do Google e, ao concluir, volte a esta tela e atualize a situação. Sincronização desativada.");
+        }else if(action==="receipt-preview"){
+          showReceiptPreview(d);
         }else if(action==="audit-folders"){
           showAudit(d);
         }else if(action==="picker"||action==="picker-folders"){
@@ -105,7 +121,7 @@ function createDrivePanel(env) {
       }catch(e){if(alive())report(["Acesso não autorizado ou origem não liberada.","Configuração OAuth indisponível.","Resposta de segurança inválida.","Somente a pasta Matos pode ser selecionada.","Selecione apenas as pastas autorizadas da Matos.","Google Picker ainda não configurado.","Não foi possível carregar o Google Picker."].includes(e.message)?e.message:"Não foi possível consultar a integração. Verifique a conexão e tente novamente.");}
       finally{if(alive())setBusy(false);else clearLink();}
     }
-    refresh.onclick=()=>run("status");start.onclick=()=>run("start");verify.onclick=()=>run("verify");select.onclick=()=>run("picker");audit.onclick=()=>run("audit-folders");authorize.onclick=()=>run("picker-folders");
+    refresh.onclick=()=>run("status");start.onclick=()=>run("start");verify.onclick=()=>run("verify");select.onclick=()=>run("picker");audit.onclick=()=>run("audit-folders");authorize.onclick=()=>run("picker-folders");simulate.onclick=()=>run("receipt-preview");
     await run("status");
   }
   function validPickerConfig(d){return !!d&&d.sync_enabled===false&&d.authorized===true&&typeof d.root_id==="string"&&/^[A-Za-z0-9_-]{10,200}$/.test(d.root_id)&&typeof d.app_id==="string"&&/^[0-9]{6,20}$/.test(d.app_id)&&typeof d.developer_key==="string"&&/^AIza[A-Za-z0-9_-]{30,80}$/.test(d.developer_key)&&typeof d.access_token==="string"&&d.access_token.length>0&&d.access_token.length<8192&&Number.isInteger(d.expires_in)&&d.expires_in>0&&d.expires_in<=7200;}
