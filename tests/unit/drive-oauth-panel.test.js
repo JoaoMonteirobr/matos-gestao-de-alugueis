@@ -62,7 +62,7 @@ describe('Google Drive: segurança do painel de homologação', () => {
       expect.objectContaining({ method: 'GET', cache: 'no-store', credentials: 'omit', redirect: 'error' }),
     );
     expect(container.textContent).toContain('Sincronização desativada.');
-    expect(container.querySelectorAll('button')).toHaveLength(5);
+    expect(container.querySelectorAll('button')).toHaveLength(6);
     expect(container.querySelector('a').hasAttribute('href')).toBe(false);
   });
   it('valida URL do Google, callback, escopo e PKCE', () => {
@@ -160,5 +160,31 @@ describe('Auditoria de pastas vinculadas', () => {
     await expect(api.call('audit-folders', snapshot)).resolves.toMatchObject({sync_enabled:false});
     expect(context.fetch).toHaveBeenCalledWith(base+'/functions/v1/drive-oauth/audit-folders',expect.objectContaining({method:'POST',cache:'no-store',credentials:'omit'}));
     expect(context.fetch.mock.calls[0][1].body).toBeUndefined();
+  });
+});
+
+describe('Autorização em lote Matos', () => {
+  const ids=['folder_allowed_01','folder_allowed_02'];
+  const mimeType='application/vnd.google-apps.folder';
+  it('rejeita IDs inválidos, repetidos e a raiz na seleção de subpastas',()=>{
+    const {api}=setup();
+    expect(api.validFolderIds(ids,'root_folder_001')).toBe(true);
+    expect(api.validFolderIds([...ids,ids[0]],'root_folder_001')).toBe(false);
+    expect(api.validFolderIds([...ids,'root_folder_001'],'root_folder_001')).toBe(false);
+    expect(api.validFolderIds(['../invalid'],'root_folder_001')).toBe(false);
+  });
+  it('aceita apenas pastas previstas pelo servidor e rejeita seleção duplicada ou externa',()=>{
+    const {api}=setup();
+    expect(api.matchesFolders(ids.map(id=>({id,mimeType})),ids)).toBe(true);
+    expect(api.matchesFolders([{id:ids[0],mimeType}],ids)).toBe(true);
+    expect(api.matchesFolders([{id:'external_folder',mimeType}],ids)).toBe(false);
+    expect(api.matchesFolders([{id:ids[0],mimeType},{id:ids[0],mimeType}],ids)).toBe(false);
+    expect(api.matchesFolders([{id:ids[0],mimeType:'application/pdf'}],ids)).toBe(false);
+    expect(api.matchesFolders([],ids)).toBe(false);
+  });
+  it('bloqueia autorização em lote para operador',async()=>{
+    const {api,context}=setup('admin',false);
+    await expect(api.call('picker-folders',snapshot)).rejects.toThrow();
+    expect(context.fetch).not.toHaveBeenCalled();
   });
 });
