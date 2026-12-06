@@ -89,6 +89,48 @@ async function rootAllowed(access:string) {
  const f=await r.json();
  return f.id===root && f.mimeType==="application/vnd.google-apps.folder" && f.trashed===false && f.ownedByMe===true && f.capabilities?.canAddChildren===true;
 }
+type FolderMetadata = {id:string,mimeType?:string,trashed?:boolean,parents?:string[],ownedByMe?:boolean,capabilities?:{canAddChildren?:boolean}};
+type FolderRead = {state:"ok"|"sem_acesso"|"erro",data?:FolderMetadata};
+type PropertyLink = {imovel_id:string,codigo_documental:string,drive_folder_id:string,drive_parent_id:string,drive_cadastro_id:string};
+const folderIdOk = (id:string) => typeof id==="string" && /^[A-Za-z0-9_-]{10,200}$/.test(id);
+function validFolder(f:FolderMetadata|undefined,id:string,parent?:string) {
+ return !!f && f.id===id && f.mimeType==="application/vnd.google-apps.folder" && f.trashed===false && f.ownedByMe===true &&
+  (!parent || (Array.isArray(f.parents)&&f.parents.length===1&&f.parents[0]===parent));
+}
+async function auditPropertyFolders(access:string) {
+ const rows=await db("drive_imoveis","select=imovel_id,codigo_documental,drive_folder_id,drive_parent_id,drive_cadastro_id&order=codigo_documental&limit=101") as PropertyLink[];
+ if(!Array.isArray(rows)||rows.length>100)throw new Error("audit limit");
+ if(rows.some(x=>![x.drive_folder_id,x.drive_parent_id,x.drive_cadastro_id].every(folderIdOk)||new Set([root,x.drive_folder_id,x.drive_parent_id,x.drive_cadastro_id]).size!==4))throw new Error("invalid folder mapping");
+ const q=new URLSearchParams({fields:"id,mimeType,trashed,parents,ownedByMe,capabilities(canAddChildren)"});
+ const cache=new Map<string,FolderRead>();
+ async function read(id:string):Promise<FolderRead> {
+  try{
+   const r=await net("https://www.googleapis.com/drive/v3/files/"+encodeURIComponent(id)+"?"+q,{headers:{Authorization:"Bearer "+access}});
+   if(r.status===403||r.status===404)return {state:"sem_acesso"};
+   if(!r.ok)return {state:"erro"};
+   return {state:"ok",data:await r.json()};
+  }catch{return {state:"erro"};}
+ }
+ const rootRead=await read(root);
+ if(rootRead.state!=="ok"||!validFolder(rootRead.data,root))throw new Error("root unverified");
+ cache.set(root,rootRead);
+ const ids=[...new Set(rows.flatMap(x=>[x.drive_cadastro_id,x.drive_parent_id,x.drive_folder_id]))];
+ for(let i=0;i<ids.length;i+=6)await Promise.all(ids.slice(i,i+6).map(async id=>{cache.set(id,await read(id));}));
+ const checked_at=new Date().toISOString();
+ const results=rows.map(x=>{
+  const folder=cache.get(x.drive_folder_id),parent=cache.get(x.drive_parent_id),cad=cache.get(x.drive_cadastro_id);
+  let status:string;
+  if(folder?.state==="sem_acesso")status="sem_acesso";
+  else if(folder?.state!=="ok")status="erro";
+  else if(!validFolder(folder.data,x.drive_folder_id,x.drive_parent_id)||folder.data?.capabilities?.canAddChildren!==true)status="invalido";
+  else if(parent?.state!=="ok"||cad?.state!=="ok")status="hierarquia_nao_confirmada";
+  else if(!validFolder(parent.data,x.drive_parent_id,x.drive_cadastro_id)||!validFolder(cad.data,x.drive_cadastro_id,root))status="invalido";
+  else status="validado";
+  return {imovel_id:x.imovel_id,codigo_documental:x.codigo_documental,drive_folder_id:x.drive_folder_id,status};
+ });
+ for(let i=0;i<results.length;i+=6)await Promise.all(results.slice(i,i+6).map(x=>db("drive_imoveis",new URLSearchParams({imovel_id:"eq."+x.imovel_id,drive_folder_id:"eq."+x.drive_folder_id}).toString(),"PATCH",{oauth_status:x.status,oauth_checked_at:checked_at},"return=minimal")));
+ return {checked_at,folders:results.map(x=>({code:x.codigo_documental,status:x.status})),sync_enabled:false};
+}
 Deno.serve(async(req)=>{
  const u=new URL(req.url), path=u.pathname.replace(/\/+$/,""), action=path.split("/").pop();
  try{
@@ -112,7 +154,7 @@ Deno.serve(async(req)=>{
    await db("drive_oauth_credentials","on_conflict=user_id","POST",{user_id:s.user_id,refresh_cipher:await seal(t.refresh_token,"refresh:"+s.user_id),root_verified:verified,scope:SCOPE,updated_at:new Date().toISOString()},"resolution=merge-duplicates,return=minimal");
    return plain(req,verified?"Autorização recebida; pasta Matos verificada. Sincronização permanece desativada.":"Autorização recebida; acesso à pasta Matos ainda não confirmado. Será necessário autorizá-la individualmente. Sincronização permanece desativada.");
   }
-  if(!["start","status","verify","picker"].includes(action||"")||!["GET","POST"].includes(req.method))return json(req,{error:"not_found"},404);
+  if(!["start","status","verify","picker","audit-folders"].includes(action||"")||!["GET","POST"].includes(req.method))return json(req,{error:"not_found"},404);
   if((action==="status"&&req.method!=="GET")||(action!=="status"&&req.method!=="POST"))return json(req,{error:"method_not_allowed"},405);
   const origin=req.headers.get("Origin");
   if(origin&&!allowedOrigins().includes(origin))return json(req,{error:"origin_not_allowed"},403);
@@ -128,11 +170,15 @@ Deno.serve(async(req)=>{
   const filter=new URLSearchParams({user_id:"eq."+user,select:action==="status"?"root_verified,updated_at":"refresh_cipher,root_verified,updated_at"}).toString();
   const rows=await db("drive_oauth_credentials",filter);
   const row=rows?.[0];
-  if(!row)return json(req,{authorized:false,root_verified:false,picker_configured:pickerReady(),sync_enabled:false});
+  if(!row)return json(req,{authorized:false,root_verified:false,picker_configured:pickerReady(),sync_enabled:false},action==="audit-folders"?409:200);
   if(action==="status")return json(req,{authorized:true,root_verified:row.root_verified,updated_at:row.updated_at,picker_configured:pickerReady(),sync_enabled:false});
   if(action==="picker" && (!origin || !allowedOrigins().includes(origin)))return json(req,{error:"origin_not_allowed"},403);
   if(action==="picker" && !pickerReady())return json(req,{error:"picker_not_configured"},503);
   const t=await token({refresh_token:await unseal(row.refresh_cipher,"refresh:"+user),grant_type:"refresh_token"});
+  if(action==="audit-folders") {
+   if(!origin||!allowedOrigins().includes(origin))return json(req,{error:"origin_not_allowed"},403);
+   return json(req,await auditPropertyFolders(t.access_token));
+  }
   if(action==="picker") {
    if(t.scope && t.scope!==SCOPE)return json(req,{error:"unexpected_scope"},403);
    if(!Number.isInteger(t.expires_in)||t.expires_in<1||t.expires_in>7200)return json(req,{error:"unexpected_expiration"},502);
