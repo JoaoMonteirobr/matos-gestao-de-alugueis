@@ -131,6 +131,84 @@ async function auditPropertyFolders(access:string) {
  for(let i=0;i<results.length;i+=6)await Promise.all(results.slice(i,i+6).map(x=>db("drive_imoveis",new URLSearchParams({imovel_id:"eq."+x.imovel_id,drive_folder_id:"eq."+x.drive_folder_id}).toString(),"PATCH",{oauth_status:x.status,oauth_checked_at:checked_at},"return=minimal")));
  return {checked_at,folders:results.map(x=>({code:x.codigo_documental,status:x.status})),sync_enabled:false};
 }
+type ReceiptCandidate={source_object_id:string,source_version:string,source_path:string,source_mime:string,size_bytes:number,codigo_documental:string,competence:string,drive_file_id:string,year_folder_id:string,month_folder_id:string};
+async function receiptScope(){
+ const configs=await db("drive_receipt_root","singleton=eq.true&select=folder_id&limit=2");
+ const financial=configs?.[0]?.folder_id;
+ if(!Array.isArray(configs)||configs.length!==1||!folderIdOk(financial)||financial===root)throw new Error("invalid receipt root");
+ const candidates=await db("rpc/drive_receipt_check_candidates","","POST",{}) as ReceiptCandidate[];
+ if(!Array.isArray(candidates)||candidates.length>100)throw new Error("candidate limit");
+ const folders=[...new Set([financial,...candidates.flatMap(x=>[x.year_folder_id,x.month_folder_id])])];
+ const files=[...new Set(candidates.map(x=>x.drive_file_id))];
+ if([...folders,...files].some(x=>!folderIdOk(x)||x===root)||new Set([...folders,...files]).size!==folders.length+files.length||candidates.some(x=>new Set([root,financial,x.year_folder_id,x.month_folder_id,x.drive_file_id]).size!==5)||files.length!==candidates.length)throw new Error("invalid receipt scope");
+ return {financial,candidates,folders,files};
+}
+function receiptKey(x:ReceiptCandidate){return [x.source_object_id,x.source_version,x.drive_file_id].join(":");}
+function sameReceipt(a:ReceiptCandidate,b:ReceiptCandidate){return !!b&&Object.keys(a).every(k=>a[k as keyof ReceiptCandidate]===b[k as keyof ReceiptCandidate]);}
+async function auditReceiptContents(access:string){
+ const {financial,candidates}=await receiptScope();
+ const q=new URLSearchParams({fields:"id,mimeType,trashed,parents,ownedByMe,size,sha256Checksum,capabilities(canAddChildren)"});
+ const cache=new Map<string,Promise<any>>();
+ function metadata(id:string){
+  if(!cache.has(id))cache.set(id,(async()=>{
+   try{const r=await net("https://www.googleapis.com/drive/v3/files/"+encodeURIComponent(id)+"?"+q,{headers:{Authorization:"Bearer "+access}});
+    if(r.status===403||r.status===404)return {state:"sem_acesso"};
+    if(!r.ok)return {state:"erro"};
+    return {state:"ok",data:await r.json()};
+   }catch{return {state:"erro"};}
+  })());
+  return cache.get(id)!;
+ }
+ const rootData=await metadata(root);
+ if(rootData.state!=="ok"||!validFolder(rootData.data,root))throw new Error("root unverified");
+ const finance=await metadata(financial);
+ const financialValid=finance.state==="ok"&&validFolder(finance.data,financial,root);
+ const folderResults=new Map<string,boolean>([[financial,financialValid]]);
+ const results:Array<{candidate:ReceiptCandidate,status:string,source_sha256:string|null,drive_sha256:string|null}>=[];
+ for(let i=0;i<candidates.length;i+=4){
+  const group=await Promise.all(candidates.slice(i,i+4).map(async x=>{
+   let status="erro",source_sha256:string|null=null,drive_sha256:string|null=null;
+   try{
+    const year=financialValid?await metadata(x.year_folder_id):null;
+    const yearValid=!!year&&year.state==="ok"&&validFolder(year.data,x.year_folder_id,financial);
+    folderResults.set(x.year_folder_id,yearValid);
+    const month=yearValid?await metadata(x.month_folder_id):null;
+    const monthValid=!!month&&month.state==="ok"&&validFolder(month.data,x.month_folder_id,x.year_folder_id)&&month.data.capabilities?.canAddChildren===true;
+    folderResults.set(x.month_folder_id,monthValid);
+    if(!monthValid)status="hierarquia_nao_confirmada";
+    else {
+     const file=await metadata(x.drive_file_id),d=file.data;
+     if(file.state!=="ok")status=file.state;
+     else if(d.id!==x.drive_file_id||d.trashed!==false||d.ownedByMe!==true||!Array.isArray(d.parents)||d.parents.length!==1||d.parents[0]!==x.month_folder_id||d.mimeType!==x.source_mime)status="hierarquia_nao_confirmada";
+     else if(typeof d.sha256Checksum!=="string"||!/^[a-f0-9]{64}$/i.test(d.sha256Checksum))status="erro";
+     else if(String(d.size)!==String(x.size_bytes))status="diferente";
+     else {
+      const parts=x.source_path.split("/");
+      if(parts.length>16||parts.some(s=>!s||s==="."||s===".."||/[\\\x00-\x1f]/.test(s))||!Number.isSafeInteger(x.size_bytes)||x.size_bytes<1||x.size_bytes>2097152)throw new Error("invalid source");
+      const url=base+"/storage/v1/object/authenticated/comprovantes/"+parts.map(encodeURIComponent).join("/");
+      const response=await net(url,{headers:{apikey:service,Authorization:"Bearer "+service,"Cache-Control":"no-cache"}});
+      if(!response.ok||!response.body)throw new Error("source unavailable");
+      const reader=response.body.getReader(),chunks:Uint8Array[]=[];let total=0;
+      try{for(;;){const r=await reader.read();if(r.done)break;total+=r.value.byteLength;if(total>x.size_bytes){await reader.cancel();throw new Error("source size changed");}chunks.push(r.value);}}finally{reader.releaseLock();}
+      if(total!==x.size_bytes)status="fonte_alterada";
+      else {const bytes=new Uint8Array(total);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+       source_sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+       drive_sha256=d.sha256Checksum.toLowerCase();status=source_sha256===drive_sha256?"identico":"diferente";
+      }
+     }
+    }
+   }catch{status="erro";}
+   return {candidate:x,status,source_sha256,drive_sha256};
+  }));
+  results.push(...group);
+ }
+ // Reconfirm the source is still current before recording any hash evidence.
+ const fresh=await receiptScope();const current=new Map(fresh.candidates.map(x=>[receiptKey(x),x]));
+ const checked_at=new Date().toISOString();
+ for(const x of results){const candidate=current.get(receiptKey(x.candidate));if(!candidate||!sameReceipt(x.candidate,candidate)){x.status="fonte_alterada";x.source_sha256=null;x.drive_sha256=null;}}
+ if(results.length)await db("drive_receipt_verifications","on_conflict=source_object_id,source_version,drive_file_id","POST",results.map(x=>({source_object_id:x.candidate.source_object_id,source_version:x.candidate.source_version,drive_file_id:x.candidate.drive_file_id,source_sha256:x.source_sha256,drive_sha256:x.drive_sha256,status:x.status,checked_at})),"resolution=merge-duplicates,return=minimal");
+ return {mode:"receipt-verification",checked_at,folder_total:folderResults.size,folder_validated:[...folderResults.values()].filter(Boolean).length,items:results.map(x=>({code:x.candidate.codigo_documental,competence:x.candidate.competence,status:x.status})),sync_enabled:false};
+}
 Deno.serve(async(req)=>{
  const u=new URL(req.url), path=u.pathname.replace(/\/+$/,""), action=path.split("/").pop();
  try{
@@ -154,7 +232,7 @@ Deno.serve(async(req)=>{
    await db("drive_oauth_credentials","on_conflict=user_id","POST",{user_id:s.user_id,refresh_cipher:await seal(t.refresh_token,"refresh:"+s.user_id),root_verified:verified,scope:SCOPE,updated_at:new Date().toISOString()},"resolution=merge-duplicates,return=minimal");
    return plain(req,verified?"Autorização recebida; pasta Matos verificada. Sincronização permanece desativada.":"Autorização recebida; acesso à pasta Matos ainda não confirmado. Será necessário autorizá-la individualmente. Sincronização permanece desativada.");
   }
-  if(!["start","status","verify","picker","picker-folders","audit-folders","receipt-preview"].includes(action||"")||!["GET","POST"].includes(req.method))return json(req,{error:"not_found"},404);
+  if(!["start","status","verify","picker","picker-folders","audit-folders","receipt-preview","picker-receipts","receipt-check"].includes(action||"")||!["GET","POST"].includes(req.method))return json(req,{error:"not_found"},404);
   if((action==="status"&&req.method!=="GET")||(action!=="status"&&req.method!=="POST"))return json(req,{error:"method_not_allowed"},405);
   const origin=req.headers.get("Origin");
   if(origin&&!allowedOrigins().includes(origin))return json(req,{error:"origin_not_allowed"},403);
@@ -178,20 +256,25 @@ Deno.serve(async(req)=>{
   const filter=new URLSearchParams({user_id:"eq."+user,select:action==="status"?"root_verified,updated_at":"refresh_cipher,root_verified,updated_at"}).toString();
   const rows=await db("drive_oauth_credentials",filter);
   const row=rows?.[0];
-  if(!row)return json(req,{authorized:false,root_verified:false,picker_configured:pickerReady(),sync_enabled:false},action==="audit-folders"?409:200);
+  if(!row)return json(req,{authorized:false,root_verified:false,picker_configured:pickerReady(),sync_enabled:false},["audit-folders","receipt-check","picker-receipts"].includes(action||"")?409:200);
   if(action==="status")return json(req,{authorized:true,root_verified:row.root_verified,updated_at:row.updated_at,picker_configured:pickerReady(),sync_enabled:false});
-  if((action==="picker"||action==="picker-folders") && (!origin || !allowedOrigins().includes(origin)))return json(req,{error:"origin_not_allowed"},403);
-  if((action==="picker"||action==="picker-folders") && !pickerReady())return json(req,{error:"picker_not_configured"},503);
+  if(["picker","picker-folders","picker-receipts","receipt-check"].includes(action||"") && (!origin || !allowedOrigins().includes(origin)))return json(req,{error:"origin_not_allowed"},403);
+  if(["picker","picker-folders","picker-receipts"].includes(action||"") && !pickerReady())return json(req,{error:"picker_not_configured"},503);
   const t=await token({refresh_token:await unseal(row.refresh_cipher,"refresh:"+user),grant_type:"refresh_token"});
   if(action==="audit-folders") {
    if(!origin||!allowedOrigins().includes(origin))return json(req,{error:"origin_not_allowed"},403);
    return json(req,await auditPropertyFolders(t.access_token));
   }
-  if(action==="picker"||action==="picker-folders") {
+  if(action==="receipt-check")return json(req,await auditReceiptContents(t.access_token));
+  if(action==="picker"||action==="picker-folders"||action==="picker-receipts") {
    if(t.scope && t.scope!==SCOPE)return json(req,{error:"unexpected_scope"},403);
    if(!Number.isInteger(t.expires_in)||t.expires_in<1||t.expires_in>7200)return json(req,{error:"unexpected_expiration"},502);
    // Picker requires an access token in the browser. Never return the refresh token, service role, or client secret.
-   let folder_ids:string[]|undefined;
+   let folder_ids:string[]|undefined,file_ids:string[]|undefined;
+   if(action==="picker-receipts"){
+    if(!await rootAllowed(t.access_token))return json(req,{error:"root_unverified"},403);
+    const s=await receiptScope();folder_ids=s.folders;file_ids=s.files;
+   }
    if(action==="picker-folders"){
     if(!await rootAllowed(t.access_token))return json(req,{error:"root_unverified"},403);
     const links=await db("drive_imoveis","select=drive_folder_id,drive_parent_id,drive_cadastro_id&limit=101") as PropertyLink[];
@@ -199,7 +282,7 @@ Deno.serve(async(req)=>{
     if(links.some(x=>![x.drive_folder_id,x.drive_parent_id,x.drive_cadastro_id].every(folderIdOk)||new Set([root,x.drive_folder_id,x.drive_parent_id,x.drive_cadastro_id]).size!==4))throw new Error("invalid mapped folders");
     folder_ids=[...new Set(links.flatMap(x=>[x.drive_cadastro_id,x.drive_parent_id,x.drive_folder_id]))];
    }
-   return json(req,{authorized:true,root_id:root,app_id:env("GOOGLE_CLOUD_PROJECT_NUMBER"),developer_key:env("GOOGLE_PICKER_API_KEY"),access_token:t.access_token,expires_in:t.expires_in,folder_ids,sync_enabled:false});
+   return json(req,{authorized:true,root_id:root,app_id:env("GOOGLE_CLOUD_PROJECT_NUMBER"),developer_key:env("GOOGLE_PICKER_API_KEY"),access_token:t.access_token,expires_in:t.expires_in,folder_ids,file_ids,sync_enabled:false});
   }
   const verified=await rootAllowed(t.access_token);
   await db("drive_oauth_credentials",new URLSearchParams({user_id:"eq."+user,updated_at:"eq."+row.updated_at}).toString(),"PATCH",{root_verified:verified,updated_at:new Date().toISOString()},"return=minimal");
