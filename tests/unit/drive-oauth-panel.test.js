@@ -62,7 +62,7 @@ describe('Google Drive: segurança do painel de homologação', () => {
       expect.objectContaining({ method: 'GET', cache: 'no-store', credentials: 'omit', redirect: 'error' }),
     );
     expect(container.textContent).toContain('Sincronização desativada.');
-    expect(container.querySelectorAll('button')).toHaveLength(3);
+    expect(container.querySelectorAll('button')).toHaveLength(4);
     expect(container.querySelector('a').hasAttribute('href')).toBe(false);
   });
   it('valida URL do Google, callback, escopo e PKCE', () => {
@@ -104,5 +104,46 @@ describe('Google Drive: segurança do painel de homologação', () => {
       return { ok: true, json: async () => ({ sync_enabled: false }) };
     });
     await expect(api.call('status', snapshot)).rejects.toThrow();
+  });
+});
+
+describe('Google Picker: seleção limitada à pasta configurada', () => {
+  const root = 'example_root_folder_123';
+  const folder = 'application/vnd.google-apps.folder';
+  const config = {
+    authorized: true, root_id: root, app_id: '123456789012',
+    developer_key: 'AIza' + 'A'.repeat(35), access_token: 'mock-token',
+    expires_in: 3600, sync_enabled: false,
+  };
+  it('só aceita seleção única da pasta esperada', () => {
+    const { api } = setup();
+    expect(api.matchesRoot([{ id: root, mimeType: folder }], root)).toBe(true);
+    expect(api.matchesRoot([{ id: 'wrong-folder', mimeType: folder }], root)).toBe(false);
+    expect(api.matchesRoot([{ id: root, mimeType: 'application/pdf' }], root)).toBe(false);
+    expect(api.matchesRoot([], root)).toBe(false);
+    expect(api.matchesRoot([{ id: root, mimeType: folder }, { id: 'other', mimeType: folder }], root)).toBe(false);
+  });
+  it('valida configuração temporária e rejeita sincronização ativa', () => {
+    const { api } = setup();
+    expect(api.validPickerConfig(config)).toBe(true);
+    for (const patch of [
+      { authorized: false }, { sync_enabled: true }, { root_id: '../invalid' },
+      { app_id: 'invalid' }, { developer_key: '' }, { access_token: '' },
+      { expires_in: 0 }, { expires_in: 999999 },
+    ]) expect(api.validPickerConfig({ ...config, ...patch })).toBe(false);
+  });
+  it('não solicita token Google para operador ou proprietário', async () => {
+    for (const role of ['admin', 'proprietario', 'inquilino']) {
+      const { context, api } = setup(role, false);
+      await expect(api.call('picker', snapshot)).rejects.toThrow();
+      expect(context.fetch).not.toHaveBeenCalled();
+    }
+  });
+  it('solicita a autorização temporária somente por POST sem cache', async () => {
+    const { context, api } = setup();
+    context.fetch.mockResolvedValueOnce({ ok: true, json: async () => config });
+    await expect(api.call('picker', snapshot)).resolves.toEqual(config);
+    expect(context.fetch).toHaveBeenCalledWith(base + '/functions/v1/drive-oauth/picker',
+      expect.objectContaining({ method: 'POST', cache: 'no-store', credentials: 'omit', redirect: 'error' }));
   });
 });
