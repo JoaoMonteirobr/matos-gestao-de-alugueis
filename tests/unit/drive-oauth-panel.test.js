@@ -62,7 +62,7 @@ describe('Google Drive: segurança do painel de homologação', () => {
       expect.objectContaining({ method: 'GET', cache: 'no-store', credentials: 'omit', redirect: 'error' }),
     );
     expect(container.textContent).toContain('Sincronização desativada.');
-    expect(container.querySelectorAll('button')).toHaveLength(7);
+    expect(container.querySelectorAll('button')).toHaveLength(9);
     expect(container.querySelector('a').hasAttribute('href')).toBe(false);
   });
   it('valida URL do Google, callback, escopo e PKCE', () => {
@@ -202,5 +202,32 @@ describe('Simulação de comprovantes', () => {
     expect(context.fetch).toHaveBeenCalledWith(base+'/functions/v1/drive-oauth/receipt-preview',expect.objectContaining({method:'POST',cache:'no-store',credentials:'omit'}));
     expect(context.fetch.mock.calls[0][1].body).toBeUndefined();
     await expect(api.call('upload',snapshot)).rejects.toThrow();
+  });
+});
+
+describe('Autorização e conferência financeira',()=>{
+  const folders=['folder_finance_001','folder_month_0001'];
+  const files=['receipt_file_0001'];
+  it('aceita somente os IDs e tipos financeiros previstos pelo servidor',()=>{
+    const {api}=setup();
+    const folder={id:folders[0],mimeType:'application/vnd.google-apps.folder'};
+    const file={id:files[0],mimeType:'application/pdf'};
+    expect(api.matchesReceiptSelection([folder,file],folders,files)).toBe(true);
+    expect(api.matchesReceiptSelection([file,file],folders,files)).toBe(false);
+    expect(api.matchesReceiptSelection([{id:'other_file_0001',mimeType:'application/pdf'}],folders,files)).toBe(false);
+    expect(api.matchesReceiptSelection([{id:folders[0],mimeType:'application/pdf'}],folders,files)).toBe(false);
+    expect(api.matchesReceiptSelection([{id:files[0],mimeType:'application/vnd.google-apps.folder'}],folders,files)).toBe(false);
+  });
+  it('bloqueia verificação e autorização financeira para operador',async()=>{
+    const {api,context}=setup('admin',false);
+    for(const action of ['receipt-check','picker-receipts']) await expect(api.call(action,snapshot)).rejects.toThrow();
+    expect(context.fetch).not.toHaveBeenCalled();
+  });
+  it('solicita somente conferência autenticada sem dados arbitrários',async()=>{
+    const {api,context}=setup();
+    context.fetch.mockResolvedValueOnce({ok:true,json:async()=>({mode:'receipt-verification',items:[],sync_enabled:false})});
+    await expect(api.call('receipt-check',snapshot)).resolves.toMatchObject({mode:'receipt-verification',sync_enabled:false});
+    expect(context.fetch).toHaveBeenCalledWith(base+'/functions/v1/drive-oauth/receipt-check',expect.objectContaining({method:'POST',cache:'no-store',credentials:'omit'}));
+    expect(context.fetch.mock.calls[0][1].body).toBeUndefined();
   });
 });
