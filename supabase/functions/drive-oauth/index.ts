@@ -154,12 +154,20 @@ Deno.serve(async(req)=>{
    await db("drive_oauth_credentials","on_conflict=user_id","POST",{user_id:s.user_id,refresh_cipher:await seal(t.refresh_token,"refresh:"+s.user_id),root_verified:verified,scope:SCOPE,updated_at:new Date().toISOString()},"resolution=merge-duplicates,return=minimal");
    return plain(req,verified?"Autorização recebida; pasta Matos verificada. Sincronização permanece desativada.":"Autorização recebida; acesso à pasta Matos ainda não confirmado. Será necessário autorizá-la individualmente. Sincronização permanece desativada.");
   }
-  if(!["start","status","verify","picker","picker-folders","audit-folders"].includes(action||"")||!["GET","POST"].includes(req.method))return json(req,{error:"not_found"},404);
+  if(!["start","status","verify","picker","picker-folders","audit-folders","receipt-preview"].includes(action||"")||!["GET","POST"].includes(req.method))return json(req,{error:"not_found"},404);
   if((action==="status"&&req.method!=="GET")||(action!=="status"&&req.method!=="POST"))return json(req,{error:"method_not_allowed"},405);
   const origin=req.headers.get("Origin");
   if(origin&&!allowedOrigins().includes(origin))return json(req,{error:"origin_not_allowed"},403);
   const user=await admin(req);
   if(!user)return json(req,{error:"superadmin_required"},403);
+  if(action==="receipt-preview"){
+   if(!origin||!allowedOrigins().includes(origin))return json(req,{error:"origin_not_allowed"},403);
+   const result=await db("rpc/drive_simulate_receipts","","POST",{});
+   if(!result||result.sync_enabled!==false||result.mode!=="simulation")throw new Error("invalid simulation response");
+   const items=await db("drive_receipt_queue","active=eq.true&select=codigo_documental,competence,target_path,status,candidate_count,size_bytes&order=competence.asc,codigo_documental.asc&limit=100");
+   if(!Array.isArray(items))throw new Error("invalid queue");
+   return json(req,{...result,items,display_limit:100,inventory_snapshot:true});
+  }
   if(action==="start"){
    const state=random(),verifier=random(),hs=await hash(state);
    await db("drive_oauth_sessions","on_conflict=user_id","POST",{user_id:user,state_hash:hs,verifier_cipher:await seal(verifier,"verifier:"+user+":"+hs),expires_at:new Date(Date.now()+600000).toISOString(),created_at:new Date().toISOString()},"resolution=merge-duplicates,return=minimal");
