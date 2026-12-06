@@ -62,7 +62,7 @@ describe('Google Drive: segurança do painel de homologação', () => {
       expect.objectContaining({ method: 'GET', cache: 'no-store', credentials: 'omit', redirect: 'error' }),
     );
     expect(container.textContent).toContain('Sincronização desativada.');
-    expect(container.querySelectorAll('button')).toHaveLength(6);
+    expect(container.querySelectorAll('button')).toHaveLength(7);
     expect(container.querySelector('a').hasAttribute('href')).toBe(false);
   });
   it('valida URL do Google, callback, escopo e PKCE', () => {
@@ -186,5 +186,21 @@ describe('Autorização em lote Matos', () => {
     const {api,context}=setup('admin',false);
     await expect(api.call('picker-folders',snapshot)).rejects.toThrow();
     expect(context.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('Simulação de comprovantes', () => {
+  it('bloqueia o administrador operacional antes de consultar a fila',async()=>{
+    const {api,context}=setup('admin',false);
+    await expect(api.call('receipt-preview',snapshot)).rejects.toThrow();
+    expect(context.fetch).not.toHaveBeenCalled();
+  });
+  it('solicita somente uma simulação POST, sem IDs nem ações de upload',async()=>{
+    const {api,context}=setup();
+    context.fetch.mockResolvedValueOnce({ok:true,json:async()=>({mode:'simulation',total:0,items:[],sync_enabled:false})});
+    await expect(api.call('receipt-preview',snapshot)).resolves.toMatchObject({mode:'simulation',sync_enabled:false});
+    expect(context.fetch).toHaveBeenCalledWith(base+'/functions/v1/drive-oauth/receipt-preview',expect.objectContaining({method:'POST',cache:'no-store',credentials:'omit'}));
+    expect(context.fetch.mock.calls[0][1].body).toBeUndefined();
+    await expect(api.call('upload',snapshot)).rejects.toThrow();
   });
 });
