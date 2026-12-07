@@ -2,7 +2,7 @@
 function createDrivePanel(env) {
   "use strict";
   const scope="https://www.googleapis.com/auth/drive.file";
-  const actions={status:"GET",start:"POST",verify:"POST",picker:"POST","picker-folders":"POST","audit-folders":"POST","receipt-preview":"POST","picker-receipts":"POST","receipt-check":"POST","archive-plan":"POST"};
+  const actions={status:"GET",start:"POST",verify:"POST",picker:"POST","picker-folders":"POST","audit-folders":"POST","receipt-preview":"POST","picker-receipts":"POST","receipt-check":"POST","archive-plan":"POST","archive-review":"POST","archive-approve":"POST"};
   function identity(){
     const s=env.session();
     return s&&s.role==="admin"&&s.superadmin===true&&typeof s.id==="string"&&s.id&&typeof s.token==="string"&&s.token?s:null;
@@ -22,10 +22,11 @@ function createDrivePanel(env) {
       return u.href;
     }catch{return null;}
   }
-  async function call(action,s){
+  async function call(action,s,body){
     if(!Object.hasOwn(actions,action)||!same(s))throw new Error("Acesso não autorizado.");
     const response=await env.fetch(env.base()+"/functions/v1/drive-oauth/"+action,{
-      method:actions[action],headers:env.headers(s.token),cache:"no-store",credentials:"omit",redirect:"error"
+      method:actions[action],headers:env.headers(s.token),cache:"no-store",credentials:"omit",redirect:"error",
+      ...(body===undefined?{}:{body:JSON.stringify(body)})
     });
     if(!same(s))throw new Error("Sessão alterada.");
     if(response.status===503&&(action==="picker"||action==="picker-folders"||action==="picker-receipts"))throw new Error("Google Picker ainda não configurado.");
@@ -45,7 +46,7 @@ function createDrivePanel(env) {
     const controls=doc.createElement("div");controls.className="telegram-actions";
     const button=(label)=>{const b=doc.createElement("button");b.type="button";b.className="btn secondary";b.textContent=label;controls.append(b);return b;};
     const refresh=button("Atualizar situação"),start=button("Conectar conta Google"),verify=button("Validar pasta Matos"),select=button("Selecionar pasta Matos"),audit=button("Conferir permissões dos imóveis"),authorize=button("Autorizar subpastas em lote"),simulate=button("Simular arquivamento de comprovantes"),authorizeReceipts=button("Autorizar pastas e comprovantes financeiros"),checkReceipts=button("Conferir conteúdo dos comprovantes"),archivePlan=button("Plano e histórico de arquivamento");
-    const auditOutput=doc.createElement("div");auditOutput.setAttribute("aria-live","polite");
+    const auditOutput=doc.createElement("div");auditOutput.setAttribute("aria-live","polite");auditOutput.style.overflowWrap="anywhere";
     const link=doc.createElement("a");link.textContent="Abrir autorização do Google";link.className="btn primary";link.target="_blank";link.rel="noopener noreferrer";link.hidden=true;controls.append(link);
     box.append(heading,description,state,controls,auditOutput);container.replaceChildren(box);
     let busy=false,expiry=0,timer;
@@ -91,15 +92,74 @@ function createDrivePanel(env) {
       const list=doc.createElement("ul");for(const item of d.items){const li=doc.createElement("li");li.textContent=item.code+" — "+item.competence.slice(0,7)+" — "+labels[item.status];list.append(li);}
       auditOutput.replaceChildren(h,note,list);report("Conferência de conteúdo concluída. Envios automáticos desativados.");
     }
+    async function reviewItem(item,area){
+      if(!alive()||busy)return;
+      setBusy(true);
+      try{
+        const d=await call("archive-review",s,{queue_id:item.queue_id});
+        if(!alive())return;
+        if(d.queue_id!==item.queue_id||d.target_path!==item.target_path||typeof d.review_id!=="string"||!Array.isArray(d.steps)||d.steps.length!==6||d.steps.some(step=>typeof step.name!=="string"||typeof step.existing!=="boolean"))throw Error();
+        const title=doc.createElement("strong");title.textContent="Conferência individual de "+item.codigo_documental;
+        if(!/^[a-f0-9]{64}$/.test(d.sha256)||!Number.isSafeInteger(d.size_bytes)||d.size_bytes<1)throw Error();
+        const origin=doc.createElement("p");origin.textContent="Original • "+d.size_bytes.toLocaleString("pt-BR")+" bytes • SHA-256 "+d.sha256;
+        const steps=doc.createElement("ol");
+        for(const step of d.steps){
+          const li=doc.createElement("li");li.textContent=step.name+" — "+(step.existing?"Pasta localizada":"Conferir ausência no Drive");steps.append(li);
+        }
+        const label=doc.createElement("label"),check=doc.createElement("input");check.type="checkbox";
+        label.append(check," Conferi o arquivo original e este destino no Drive completo. Confirmo a ausência de outra cópia e das pastas indicadas como ausentes.");
+        const approve=doc.createElement("button");approve.type="button";approve.className="btn secondary";approve.textContent="Aprovar este comprovante";approve.disabled=true;
+        check.onchange=()=>{approve.disabled=!check.checked;};
+        approve.onclick=async()=>{
+          if(!alive()||busy||!check.checked)return;
+          setBusy(true);approve.disabled=true;
+          try{
+            const result=await call("archive-approve",s,{queue_id:item.queue_id,review_id:d.review_id,confirmed:true});
+            if(!alive())return;
+            if(result.approved!==true)throw Error();
+            const plan=await call("archive-plan",s);
+            if(alive()){showArchivePlan(plan);report("Aprovação registrada para "+item.codigo_documental+". Envios desativados.");}
+          }catch{if(alive()){area.replaceChildren();report("Atualize o plano e confira novamente a operação.");}}
+          finally{if(alive())setBusy(false);}
+        };
+        area.replaceChildren(title,origin,steps,label,doc.createElement("br"),approve);
+        report("Confira as pastas e o comprovante antes de aprovar.");
+      }catch{report("A conferência não pôde ser concluída. Verifique a origem, as permissões e possíveis duplicidades.");}
+      finally{if(alive())setBusy(false);}
+    }
     function showArchivePlan(d){
       const labels={legacy_verified:"Cópia existente verificada — preservar",blocked_missing_month:"Pasta mensal a preparar — bloqueado",blocked_reconciliation:"Conferência atual do destino necessária — bloqueado",blocked_review:"Revisão necessária — bloqueado",inactive:"Plano inativo"};
       if(d.mode!=="archive-plan"||!Number.isInteger(d.total)||d.total<0||!Number.isInteger(d.events)||d.events<0||!Array.isArray(d.items)||d.items.length>100||!Array.isArray(d.history)||d.history.length>100||d.items.some(x=>typeof x.codigo_documental!=="string"||typeof x.competence!=="string"||typeof x.target_path!=="string"||!Object.hasOwn(labels,x.state))||d.history.some(x=>!Object.hasOwn(labels,x.event)||typeof x.event_at!=="string"))throw new Error("Resposta de segurança inválida.");
       const h=doc.createElement("h4");h.textContent="Plano: "+d.total+" comprovantes, "+d.items.filter(x=>x.state==="legacy_verified").length+" cópias existentes reconhecidas.";
       const note=doc.createElement("p");note.textContent="Envios desativados. As cópias existentes ficam onde estão; os destinos exibidos são propostas, não pastas criadas.";
-      const list=doc.createElement("ul");for(const item of d.items){const li=doc.createElement("li");const b=doc.createElement("strong");b.textContent=item.codigo_documental+" — "+item.competence.slice(0,7)+" — "+labels[item.state];li.append(b);if(item.state!=="legacy_verified"){const path=doc.createElement("div");path.textContent=item.target_path;li.append(path);}list.append(li);}
+      const list=doc.createElement("ul");
+      for(const item of d.items){
+        const li=doc.createElement("li"),b=doc.createElement("strong");
+        const status=item.completed?"Arquivamento verificado":item.approved_at?"Aprovação registrada":labels[item.state];
+        b.textContent=item.codigo_documental+" — "+item.competence.slice(0,7)+" — "+status;li.append(b);
+        if(item.state!=="legacy_verified"){
+          const path=doc.createElement("div");path.textContent=item.target_path;li.append(path);
+          if(item.reviewable===true){
+            const review=doc.createElement("button"),area=doc.createElement("div");review.type="button";review.className="btn secondary";
+            review.textContent="Conferir "+item.codigo_documental;review.onclick=()=>reviewItem(item,area);li.append(review,area);
+          }
+        }
+        list.append(li);
+      }
       const historyHeading=doc.createElement("h4");historyHeading.textContent="Histórico — "+d.events+" registros";
       const history=doc.createElement("ul");for(const event of d.history){const li=doc.createElement("li");const info=event.drive_archive_plan;const dt=new Date(event.event_at);li.textContent=(Number.isNaN(dt.getTime())?"Data indisponível":dt.toLocaleString("pt-BR"))+" — "+(info?.codigo_documental||"Registro")+" — "+labels[event.event];history.append(li);}
-      auditOutput.replaceChildren(h,note,list,historyHeading,history);report("Plano conferido. Nenhum arquivo enviado.");
+      auditOutput.replaceChildren(h,note,list,historyHeading,history);
+      if(Array.isArray(d.execution_history)&&d.execution_history.length){
+        const names={awaiting_review:"Aguardando conferência",review_prepared:"Conferência preparada",approved:"Aprovação individual",attempt_started:"Tentativa iniciada",attempt_interrupted:"Tentativa interrompida",attempt_failed:"Falha",folder_create_intent:"Criação de pasta solicitada",folder_verified:"Pasta conferida",file_create_intent:"Criação de arquivo solicitada",archived:"Arquivado",already_archived:"Cópia existente preservada"};
+        const title=doc.createElement("h4");title.textContent="Conferências e tentativas recentes";
+        const events=doc.createElement("ul");
+        for(const e of d.execution_history){
+          const li=doc.createElement("li"),item=d.items.find(x=>x.queue_id===e.queue_id);
+          li.textContent=new Date(e.event_at).toLocaleString("pt-BR")+" — "+(item?.codigo_documental||"Registro")+" — "+(names[e.event]||"Operação")+(e.code?" ("+e.code+")":"");events.append(li);
+        }
+        auditOutput.append(title,events);
+      }
+      report("Plano conferido. Nenhum arquivo enviado.");
     }
     async function run(action){
       if(!alive()||busy)return;

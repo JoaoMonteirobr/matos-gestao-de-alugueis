@@ -61,6 +61,22 @@ export function googleReceiptCreateAdapter(accessToken,fetcher=fetch){
  const request=async(url,init={})=>fetcher(url,{...init,redirect:"error",signal:AbortSignal.timeout(20000),headers:{...auth,...init.headers}});
  const checked=async r=>{if(!r.ok){const e=fail("drive_request_failed");e.status=r.status;throw e;}return r.json();};
  return {
+  async listChildren(parent){
+   if(!validId(parent))throw fail("invalid_parent");
+   const children=[];
+   let page="";
+   for(let i=0;i<20;i++){
+    const query=new URLSearchParams({q:"'"+parent+"' in parents and trashed = false",spaces:"drive",pageSize:"100",
+      fields:"nextPageToken,incompleteSearch,files("+fields+")"});
+    if(page)query.set("pageToken",page);
+    const data=await checked(await request("https://www.googleapis.com/drive/v3/files?"+query));
+    if(!Array.isArray(data.files)||data.incompleteSearch===true)throw fail("inventory_incomplete");
+    children.push(...data.files);
+    page=data.nextPageToken;
+    if(!page)return children;
+   }
+   throw fail("inventory_incomplete");
+  },
   async generateId(){
    const r=await checked(await request("https://www.googleapis.com/drive/v3/files/generateIds?count=1&space=drive&type=files"));
    if(!Array.isArray(r.ids)||r.ids.length!==1||!validId(r.ids[0]))throw fail("invalid_generated_id");

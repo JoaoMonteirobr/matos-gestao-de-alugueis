@@ -57,6 +57,7 @@ export async function executeArchiveJob(job,io,{enabled=false}={}){
  if(enabled!==true)return {status:'disabled'};
  if(!validId(job?.id)||job.status!=='approved'||job.active!==true||typeof job.source_version!=='string')throw fail('invalid_job');
  const lease=await io.claimJob(job);
+ if(lease?.result)return lease.result;
  if(lease?.durable!==true||!validId(lease.id))throw fail('job_not_claimed');
  const record=(event,extra={})=>io.appendEvent({jobId:job.id,event,operationKey:lease.id,...extra});
  try{

@@ -1,0 +1,61 @@
+import { googleReceiptCreateAdapter } from '../_shared/drive-receipt-archive.mjs';
+import { prepareArchiveReview, runPersistentArchive } from '../_shared/drive-archive-persistence.mjs';
+
+type Services = {
+  db:(table:string,query:string,method?:string,body?:unknown)=>Promise<any>,
+  root:string,
+  access:()=>Promise<string>,
+  storage:(path:string)=>Promise<Response>
+};
+const uuid = (value:unknown) => typeof value === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value);
+async function readBytes(source:any,storage:Services['storage']) {
+  const path = source.source_path.split('/');
+  if (path.length>16 || path.some((s:string)=>!s || s==='.' || s==='..' || Array.from(s).some(ch=>ch==='\\' || ch.charCodeAt(0)<32))) throw Error('invalid_source');
+  const size=source.size_bytes;
+  if(!Number.isSafeInteger(size)||size<1||size>20*1024*1024) throw Error('invalid_source');
+  const response=await storage(path.map(encodeURIComponent).join('/'));
+  if(!response.ok||!response.body) throw Error('source_unavailable');
+  const reader=response.body.getReader(), bytes=new Uint8Array(size);
+  let length=0;
+  try {
+    for(;;) {
+      const {value,done}=await reader.read();
+      if(done)break;
+      if(length+value.length>size){await reader.cancel();throw Error('source_changed');}
+      bytes.set(value,length);length+=value.length;
+    }
+  } finally {reader.releaseLock();}
+  if(length!==size)throw Error('source_changed');
+  return bytes;
+}
+export async function archiveAction(action:string, body:any, actor:string, services:Services) {
+  if(!body || Array.isArray(body) || !uuid(body.queue_id))throw Error('invalid_item');
+  const id=body.queue_id;
+  const transition=(queue:string,op:string,data:unknown)=>services.db('rpc/drive_archive_transition','','POST',{p_queue:queue,p_action:op,p_data:data});
+  if(action==='archive-approve'){
+    if(!uuid(body.review_id)||body.confirmed!==true)throw Error('invalid_review');
+    const result=await transition(id,'approve',{actor,review_id:body.review_id,confirmed:true});
+    return {...result,mode:'archive-approval',sync_enabled:false};
+  }
+  const loadOperation=async(queue:string)=>(await services.db('drive_archive_operations','queue_id=eq.'+queue+'&select=source,review,review_id,approved_at&limit=1'))[0];
+  const deps={root:services.root,transition,loadOperation,readBytes:(source:any)=>readBytes(source,services.storage)};
+  // Neither an HTTP parameter nor an environment toggle can enable writing
+  // in this release. A future release can wire the reviewed server worker.
+  if(action==='archive-run'){
+    const result=await runPersistentArchive(id,{...deps,enabled:false,drive:undefined});
+    return {...result,sync_enabled:false};
+  }
+  if(action!=='archive-review')throw Error('invalid_action');
+  const rows=await services.db('drive_archive_sources','id=eq.'+id+'&select=*&limit=1');
+  if(rows.length!==1)throw Error('source_ineligible');
+  const drive=googleReceiptCreateAdapter(await services.access());
+  const findReservation=async(key:string,binding:unknown)=>{
+    const entries=await services.db('drive_archive_reservations',new URLSearchParams({
+      kind:'eq.file',operation_key:'eq.'+key,binding:'eq.'+JSON.stringify(binding),select:'drive_id',limit:'1'
+    }).toString());
+    return entries[0]?{id:entries[0].drive_id}:null;
+  };
+  const result=await prepareArchiveReview(rows[0],actor,{...deps,drive,findReservation});
+  return {...result,mode:'archive-review',queue_id:id,sync_enabled:false};
+}
+
