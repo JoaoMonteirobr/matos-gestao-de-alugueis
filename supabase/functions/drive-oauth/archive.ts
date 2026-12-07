@@ -40,11 +40,29 @@ export async function archiveAction(action:string, body:any, actor:string, servi
   const loadOperation=async(queue:string)=>(await services.db('drive_archive_operations','queue_id=eq.'+queue+'&select=source,review,review_id,approved_at,approved_by,lease_id,result&limit=1'))[0];
   const loadSource=async()=>(await services.db('drive_archive_sources','id=eq.'+id+'&select=*&limit=1'))[0];
   const deps={root:services.root,transition,loadOperation,readBytes:(source:any)=>readBytes(source,services.storage)};
-  // Neither an HTTP parameter nor an environment toggle can enable writing
-  // in this release. A future release can wire the reviewed server worker.
+  // The general executor remains disabled. Only individually released manual copies run.
   if(action==='archive-run'){
     const result=await runPersistentArchive(id,{...deps,enabled:false,drive:undefined});
     return {...result,sync_enabled:false};
+  }
+  if(action==='archive-manual'){
+    if(!uuid(body.review_id) || body.confirmed!==true)throw Error('manual_confirmation_required');
+    const op=await loadOperation(id);
+    if(!op || op.review_id!==body.review_id || op.approved_by!==actor || op.review?.rootId!==services.root ||
+      op.source?.id!==id || !op.approved_at)throw Error('approval_required');
+    const releases=await services.db('drive_archive_attempt_events',new URLSearchParams({
+      queue_id:'eq.'+id,review_id:'eq.'+op.review_id,event:'eq.manual_upload_authorized',select:'id',limit:'1'
+    }).toString());
+    if(!releases.length)throw Error('manual_release_required');
+    const response={mode:'archive-manual',queue_id:id,review_id:op.review_id,sync_enabled:false};
+    if(op.result)return {...response,status:op.result.status,sha256:op.result.sha256};
+    const age=Date.now()-Date.parse(op.approved_at);
+    if(!(age>=0 && age<86400000))throw Error('approval_required');
+    const drive=googleReceiptCreateAdapter(await services.access());
+    // Pin the reviewed snapshot. Each SQL transition rechecks this review and source.
+    const result=await runPersistentArchive(id,{...deps,enabled:true,drive,loadOperation:async()=>op,
+      transition:(queue:string,action:string,data:Record<string,unknown>)=>transition(queue,action,{...data,actor})});
+    return {...response,status:result.status,sha256:result.sha256};
   }
   if(action==='archive-simulate'){
     const loadApproved=async()=>{

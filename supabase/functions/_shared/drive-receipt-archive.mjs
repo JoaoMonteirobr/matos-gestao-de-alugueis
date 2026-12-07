@@ -1,5 +1,4 @@
-// Server-only staging module. NOT imported by the deployed OAuth function.
-// A future worker must supply authenticated server adapters and a durable reservation.
+// Server-only archive core. The caller supplies authenticated adapters and a durable reservation.
 // Never pass browser-supplied destination IDs or credentials to this module.
 const folderMime="application/vnd.google-apps.folder";
 const mimeExt={"application/pdf":"pdf","image/jpeg":"jpg","image/png":"png"};

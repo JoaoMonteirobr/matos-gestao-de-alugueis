@@ -2,7 +2,7 @@
 function createDrivePanel(env) {
   "use strict";
   const scope="https://www.googleapis.com/auth/drive.file";
-  const actions={status:"GET",start:"POST",verify:"POST",picker:"POST","picker-folders":"POST","audit-folders":"POST","receipt-preview":"POST","picker-receipts":"POST","receipt-check":"POST","archive-plan":"POST","archive-review":"POST","archive-approve":"POST","archive-simulate":"POST"};
+  const actions={status:"GET",start:"POST",verify:"POST",picker:"POST","picker-folders":"POST","audit-folders":"POST","receipt-preview":"POST","picker-receipts":"POST","receipt-check":"POST","archive-plan":"POST","archive-review":"POST","archive-approve":"POST","archive-simulate":"POST","archive-manual":"POST"};
   function identity(){
     const s=env.session();
     return s&&s.role==="admin"&&s.superadmin===true&&typeof s.id==="string"&&s.id&&typeof s.token==="string"&&s.token?s:null;
@@ -41,7 +41,7 @@ function createDrivePanel(env) {
     const doc=container.ownerDocument,box=doc.createElement("section");
     box.className="panel simple-panel";
     const heading=doc.createElement("h3");heading.textContent="Google Drive — integração documental";
-    const description=doc.createElement("p");description.className="muted";description.textContent="Homologação: nenhum arquivo será enviado, alterado ou excluído.";
+    const description=doc.createElement("p");description.className="muted";description.textContent="Sincronização automática desativada. O envio de uma cópia ao Drive exige liberação individual.";
     const state=doc.createElement("p");state.setAttribute("role","status");state.setAttribute("aria-live","polite");
     const controls=doc.createElement("div");controls.className="telegram-actions";
     const button=(label)=>{const b=doc.createElement("button");b.type="button";b.className="btn secondary";b.textContent=label;controls.append(b);return b;};
@@ -130,7 +130,7 @@ function createDrivePanel(env) {
             if(!alive())return;
             if(result.approved!==true)throw Error();
             const plan=await call("archive-plan",s);
-            if(alive()){showArchivePlan(plan);report("Aprovação registrada para "+item.codigo_documental+". Envios desativados.");}
+            if(alive()){showArchivePlan(plan);report("Aprovação registrada para "+item.codigo_documental+".");}
           }catch{if(alive()){area.replaceChildren();report("Atualize o plano e confira novamente a operação.");}}
           finally{if(alive())setBusy(false);}
         };
@@ -139,11 +139,24 @@ function createDrivePanel(env) {
       }catch{report("A conferência não pôde ser concluída. Verifique a origem, as permissões e possíveis duplicidades.");}
       finally{if(alive())setBusy(false);}
     }
+    async function sendCopy(item){
+      if(!alive()||busy)return;
+      setBusy(true);report("Conferindo o original e arquivando a cópia de "+item.codigo_documental+"…");
+      try{
+        const result=await call("archive-manual",s,{queue_id:item.queue_id,review_id:item.manual_review_id,confirmed:true});
+        if(!alive())return;
+        if(result.mode!=="archive-manual"||result.queue_id!==item.queue_id||result.review_id!==item.manual_review_id||
+          !["archived","already_archived"].includes(result.status)||!/^[a-f0-9]{64}$/.test(result.sha256))throw Error();
+        const plan=await call("archive-plan",s);
+        if(alive()){showArchivePlan(plan);report("Cópia de "+item.codigo_documental+" verificada no Drive. SHA-256 "+result.sha256);}
+      }catch{report("Consulte o plano e o histórico para verificar a situação do envio de "+item.codigo_documental+".");}
+      finally{if(alive())setBusy(false);}
+    }
     function showArchivePlan(d){
       const labels={legacy_verified:"Cópia existente verificada — preservar",blocked_missing_month:"Pasta mensal a preparar — bloqueado",blocked_reconciliation:"Conferência atual do destino necessária — bloqueado",blocked_review:"Revisão necessária — bloqueado",inactive:"Plano inativo"};
       if(d.mode!=="archive-plan"||!Number.isInteger(d.total)||d.total<0||!Number.isInteger(d.events)||d.events<0||!Array.isArray(d.items)||d.items.length>100||!Array.isArray(d.history)||d.history.length>100||d.items.some(x=>typeof x.codigo_documental!=="string"||typeof x.competence!=="string"||typeof x.target_path!=="string"||!Object.hasOwn(labels,x.state))||d.history.some(x=>!Object.hasOwn(labels,x.event)||typeof x.event_at!=="string"))throw new Error("Resposta de segurança inválida.");
       const h=doc.createElement("h4");h.textContent="Plano: "+d.total+" comprovantes, "+d.items.filter(x=>x.state==="legacy_verified").length+" cópias existentes reconhecidas.";
-      const note=doc.createElement("p");note.textContent="Envios desativados. As cópias existentes ficam onde estão; os destinos exibidos são propostas, não pastas criadas.";
+      const note=doc.createElement("p");note.textContent="O envio manual copia o original do Supabase para o destino mostrado e verifica o conteúdo no Drive.";
       const list=doc.createElement("ul");
       for(const item of d.items){
         const li=doc.createElement("li"),b=doc.createElement("strong");
@@ -156,6 +169,10 @@ function createDrivePanel(env) {
             if(item.approved_at && Date.parse(item.approved_at)+86400000>Date.now()){
               const pilot=doc.createElement("button");pilot.type="button";pilot.className="btn secondary";
               pilot.textContent="Simular piloto "+item.codigo_documental;pilot.onclick=()=>reviewItem(item,area,true);li.append(pilot);
+              if(typeof item.manual_review_id==="string"){
+                const send=doc.createElement("button");send.type="button";send.className="btn primary";
+                send.textContent="Enviar cópia ao Drive • "+item.codigo_documental;send.onclick=()=>sendCopy(item);li.append(send);
+              }
             }
             review.textContent=(item.approved_at?"Revisar aprovação de ":"Conferir ")+item.codigo_documental;review.onclick=()=>reviewItem(item,area);li.append(review,area);
           }
@@ -166,7 +183,7 @@ function createDrivePanel(env) {
       const history=doc.createElement("ul");for(const event of d.history){const li=doc.createElement("li");const info=event.drive_archive_plan;const dt=new Date(event.event_at);li.textContent=(Number.isNaN(dt.getTime())?"Data indisponível":dt.toLocaleString("pt-BR"))+" — "+(info?.codigo_documental||"Registro")+" — "+labels[event.event];history.append(li);}
       auditOutput.replaceChildren(h,note,list,historyHeading,history);
       if(Array.isArray(d.execution_history)&&d.execution_history.length){
-        const names={awaiting_review:"Aguardando conferência",review_prepared:"Conferência preparada",approved:"Aprovação individual",attempt_started:"Tentativa iniciada",attempt_interrupted:"Tentativa interrompida",attempt_failed:"Falha",folder_create_intent:"Criação de pasta solicitada",folder_verified:"Pasta conferida",file_create_intent:"Criação de arquivo solicitada",archived:"Arquivado",already_archived:"Cópia existente preservada"};
+        const names={awaiting_review:"Aguardando conferência",review_prepared:"Conferência preparada",approved:"Aprovação individual",manual_upload_authorized:"Envio manual autorizado",attempt_started:"Tentativa iniciada",attempt_interrupted:"Tentativa interrompida",attempt_failed:"Falha",folder_create_intent:"Criação de pasta solicitada",folder_verified:"Pasta conferida",file_create_intent:"Criação de arquivo solicitada",archived:"Arquivado",already_archived:"Cópia existente preservada"};
         const title=doc.createElement("h4");title.textContent="Conferências e tentativas recentes";
         const events=doc.createElement("ul");
         for(const e of d.execution_history){
@@ -175,7 +192,7 @@ function createDrivePanel(env) {
         }
         auditOutput.append(title,events);
       }
-      report("Plano conferido. Nenhum arquivo enviado.");
+      report("Plano e histórico atualizados.");
     }
     async function run(action){
       if(!alive()||busy)return;

@@ -1,26 +1,32 @@
 import {test,expect} from '@playwright/test';
 
-test('painel Drive exige conferência individual e não envia documentos',async({page},testInfo)=>{
+test('painel Drive separa aprovação, simulação e envio manual liberado',async({page},testInfo)=>{
   const id='11111111-1111-4111-a111-111111111111';
   const steps=['04. COMPROVANTES DE PAGAMENTO','2026','08. Agosto','Rua Teste','TEST-01','Inquilino Teste'];
   const target=[...steps,'ALUGUEL_TEST-01_2026-08_01.pdf'].join('/');
   const actions=[];
-  let approved=false;
+  let approved=false,released=false,completed=false;
   await page.route('https://matos.test/**',async route=>{
     const action=new URL(route.request().url()).pathname.split('/').at(-1);
     if(action==='fixture')return route.fulfill({contentType:'text/html',body:'<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><main class="main"><div id="content"></div></main></html>'});
     actions.push(action);
-    const item={queue_id:id,competence:'2026-08-01',codigo_documental:'TEST-01',target_path:target,state:'blocked_missing_month',reviewable:true,approved_at:approved?new Date().toISOString():null};
+    const item={queue_id:id,competence:'2026-08-01',codigo_documental:'TEST-01',target_path:target,state:'blocked_missing_month',
+      reviewable:!completed,completed,manual_review_id:released?id:null,approved_at:approved?new Date().toISOString():null};
     const responses={
       status:{authorized:true,root_verified:true},
       'archive-plan':{mode:'archive-plan',total:2,events:0,items:[item,{...item,queue_id:'legacy',codigo_documental:'OLD-01',state:'legacy_verified',reviewable:false}],history:[]},
       'archive-review':{mode:'archive-review',queue_id:id,review_id:id,steps:steps.map((name,i)=>({name,existing:i<2})),target_path:target,sha256:'a'.repeat(64),size_bytes:3},
       'archive-approve':{approved:true},
+      'archive-manual':{mode:'archive-manual',queue_id:id,review_id:id,status:'archived',sha256:'a'.repeat(64)},
       'archive-simulate':{mode:'archive-simulation',queue_id:id,review_id:id,checked_at:new Date().toISOString(),steps:steps.map((name,i)=>({name,existing:i<2})),target_path:target,sha256:'a'.repeat(64),size_bytes:3}
     };
     expect(Object.keys(responses)).toContain(action);
     if(action==='archive-approve'){
       expect(route.request().postDataJSON()).toEqual({queue_id:id,review_id:id,confirmed:true});approved=true;
+    }
+    if(action==='archive-manual'){
+      expect(released&&approved&&!completed).toBe(true);
+      expect(route.request().postDataJSON()).toEqual({queue_id:id,review_id:id,confirmed:true});completed=true;
     }
     await route.fulfill({json:{...responses[action],sync_enabled:false}});
   });
@@ -51,5 +57,12 @@ test('painel Drive exige conferência individual e não envia documentos',async(
   await expect(page.getByRole('checkbox')).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await testInfo.attach('Piloto em modo de leitura',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
-  expect(actions).toEqual(['status','archive-plan','archive-review','archive-approve','archive-plan','archive-simulate']);
+  const manual=page.getByRole('button',{name:'Enviar cópia ao Drive • TEST-01'});
+  await expect(manual).toHaveCount(0);
+  released=true;
+  await page.getByRole('button',{name:'Plano e histórico de arquivamento'}).click();
+  await manual.click();
+  await expect(page.getByRole('status')).toContainText('Cópia de TEST-01 verificada no Drive');
+  await expect(manual).toHaveCount(0);
+  expect(actions).toEqual(['status','archive-plan','archive-review','archive-approve','archive-plan','archive-simulate','archive-plan','archive-manual','archive-plan']);
 });

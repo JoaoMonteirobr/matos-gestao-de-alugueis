@@ -1,4 +1,4 @@
-// Server-only worker core. Deliberately not deployed or scheduled.
+// Server-only worker core for approved individual operations.
 // Production adapters must provide a reviewed inventory, durable reservations,
 // current source version, and append-only audit persistence.
 import { archiveReceipt } from './drive-receipt-archive.mjs';

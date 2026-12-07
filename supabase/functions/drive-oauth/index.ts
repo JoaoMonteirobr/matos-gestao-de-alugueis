@@ -1,4 +1,4 @@
-// drive-oauth: isolated OAuth staging only. No Drive writes or sync.
+// OAuth and individually released manual copies. Background sync remains disabled.
 import { archiveAction } from './archive.ts';
 const SCOPE = "https://www.googleapis.com/auth/drive.file";
 const GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
@@ -233,7 +233,7 @@ Deno.serve(async(req)=>{
    await db("drive_oauth_credentials","on_conflict=user_id","POST",{user_id:s.user_id,refresh_cipher:await seal(t.refresh_token,"refresh:"+s.user_id),root_verified:verified,scope:SCOPE,updated_at:new Date().toISOString()},"resolution=merge-duplicates,return=minimal");
    return plain(req,verified?"Autorização recebida; pasta Matos verificada. Sincronização permanece desativada.":"Autorização recebida; acesso à pasta Matos ainda não confirmado. Será necessário autorizá-la individualmente. Sincronização permanece desativada.");
   }
-  const archiveItem = ["archive-review","archive-approve","archive-simulate","archive-run"].includes(action||"");
+  const archiveItem = ["archive-review","archive-approve","archive-simulate","archive-manual","archive-run"].includes(action||"");
   if((!archiveItem && !["start","status","verify","picker","picker-folders","audit-folders","receipt-preview","picker-receipts","receipt-check","archive-plan"].includes(action||""))||!["GET","POST"].includes(req.method))return json(req,{error:"not_found"},404);
   if((action==="status"&&req.method!=="GET")||(action!=="status"&&req.method!=="POST"))return json(req,{error:"method_not_allowed"},405);
   const origin=req.headers.get("Origin");
@@ -266,12 +266,16 @@ Deno.serve(async(req)=>{
    const history=await db("drive_archive_events","select=event,event_at,drive_archive_plan(codigo_documental,competence)&order=id.desc&limit=100");
    if(!Array.isArray(items)||!Array.isArray(history))throw new Error("invalid archive history");
    const eligible=await db("drive_archive_sources","select=id&limit=100");
-   const operations=await db("drive_archive_operations","select=queue_id,approved_at,result&limit=100");
+   const operations=await db("drive_archive_operations","select=queue_id,review_id,approved_by,approved_at,result&limit=100");
+   const released=await db("drive_archive_attempt_events","event=eq.manual_upload_authorized&select=queue_id,review_id&order=id.desc&limit=100");
    const entries=await db("drive_archive_attempt_events","select=queue_id,event,event_at,details&order=id.desc&limit=100");
    const eligibleIds=new Set(eligible.map((s:{id:string})=>s.id));
    return json(req,{...result,items:items.map((item:{queue_id:string})=>{
     const op=operations.find((o:{queue_id:string})=>o.queue_id===item.queue_id);
-    return {...item,reviewable:eligibleIds.has(item.queue_id)&&!op?.result,approved_at:op?.approved_at||null,completed:!!op?.result};
+    const reviewable=eligibleIds.has(item.queue_id)&&!op?.result;
+    const manual=reviewable && op?.approved_by===user && Date.parse(op.approved_at)+86400000>Date.now() &&
+      released.some((r:{queue_id:string,review_id:string})=>r.queue_id===item.queue_id && r.review_id===op.review_id);
+    return {...item,reviewable,approved_at:op?.approved_at||null,completed:!!op?.result,manual_review_id:manual?op.review_id:null};
    }),history,execution_history:entries.map((e:{queue_id:string,event:string,event_at:string,details:any})=>({
     queue_id:e.queue_id,event:e.event,event_at:e.event_at,code:e.details?.code||null
    })),display_limit:100});

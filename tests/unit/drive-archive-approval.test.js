@@ -71,6 +71,51 @@ describe('Simulação individual em modo de leitura',()=>{
   });
 });
 
+describe('Envio manual de uma única revisão liberada',()=>{
+  function fixture(){
+    const io=deps(), request={queue_id:id,review_id:id,confirmed:true};
+    const op={source:{id,source_object_id:id,source_version:'v1',target_path:'destino/recibo.jpg'},
+      review:{rootId:io.root,sha256:'a'.repeat(64)},approved_at:new Date().toISOString(),approved_by:actor,review_id:id,result:null};
+    const state={release:true};
+    io.db.mockImplementation(async(table,query,method,body)=>{
+      if(table==='drive_archive_operations')return [op];
+      if(table==='drive_archive_attempt_events'){
+        expect(new URLSearchParams(query).get('review_id')).toBe('eq.'+id);
+        expect(new URLSearchParams(query).get('queue_id')).toBe('eq.'+id);
+        expect(new URLSearchParams(query).get('event')).toBe('eq.manual_upload_authorized');
+        return state.release?[{id:1}]:[];
+      }
+      expect(table).toBe('rpc/drive_archive_transition');expect(method).toBe('POST');
+      expect(body).toMatchObject({p_action:'claim',p_queue:id,p_data:{review_id:id,actor}});
+      // PostgreSQL rejected the claim after the source changed.
+      throw Error('source_ineligible');
+    });
+    io.access.mockResolvedValue('fixture');
+    return {io,op,state,request,run:()=>archiveAction('archive-manual',request,actor,io)};
+  }
+  it.each([
+    ['sem confirmação',f=>{f.request.confirmed=false;}],
+    ['outra revisão',f=>{f.op.review_id=actor;}],
+    ['outro superadministrador',f=>{f.op.approved_by=id;}],
+    ['outra raiz',f=>{f.op.review.rootId='foreign_folder_0001';}],
+    ['sem liberação individual',f=>{f.state.release=false;}],
+    ['aprovação vencida',f=>{f.op.approved_at=new Date(Date.now()-86400001).toISOString();}]
+  ])('bloqueia %s antes de tocar em Drive e Storage',async(_name,change)=>{
+    const f=fixture();change(f);await expect(f.run()).rejects.toThrow();
+    expect(f.io.access).not.toHaveBeenCalled();expect(f.io.storage).not.toHaveBeenCalled();
+    expect(f.io.db.mock.calls.every(args=>args.length===2)).toBe(true);
+  });
+  it('usa a revisão e o ator confirmados para a aquisição antes de ler ou enviar o original',async()=>{
+    const f=fixture();await expect(f.run()).rejects.toThrow('source_ineligible');
+    expect(f.io.db).toHaveBeenCalledTimes(3);expect(f.io.storage).not.toHaveBeenCalled();
+  });
+  it('retorna o resultado registrado quando a resposta do primeiro envio foi perdida',async()=>{
+    const f=fixture();f.op.result={status:'archived',sha256:'b'.repeat(64)};
+    expect(await f.run()).toMatchObject({...f.op.result,mode:'archive-manual',sync_enabled:false});
+    expect(f.io.db).toHaveBeenCalledTimes(2);expect(f.io.access).not.toHaveBeenCalled();
+  });
+});
+
 describe('Aprovação individual na homologação',()=>{
   it('mantém o executor bloqueado mesmo com parâmetros de ativação no pedido',async()=>{
     const io=deps();
