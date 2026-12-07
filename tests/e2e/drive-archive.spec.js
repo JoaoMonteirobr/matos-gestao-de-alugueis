@@ -10,12 +10,13 @@ test('painel Drive exige conferência individual e não envia documentos',async(
     const action=new URL(route.request().url()).pathname.split('/').at(-1);
     if(action==='fixture')return route.fulfill({contentType:'text/html',body:'<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><main class="main"><div id="content"></div></main></html>'});
     actions.push(action);
-    const item={queue_id:id,competence:'2026-08-01',codigo_documental:'TEST-01',target_path:target,state:'blocked_missing_month',reviewable:true,approved_at:approved?'2026-12-01':null};
+    const item={queue_id:id,competence:'2026-08-01',codigo_documental:'TEST-01',target_path:target,state:'blocked_missing_month',reviewable:true,approved_at:approved?new Date().toISOString():null};
     const responses={
       status:{authorized:true,root_verified:true},
       'archive-plan':{mode:'archive-plan',total:2,events:0,items:[item,{...item,queue_id:'legacy',codigo_documental:'OLD-01',state:'legacy_verified',reviewable:false}],history:[]},
       'archive-review':{mode:'archive-review',queue_id:id,review_id:id,steps:steps.map((name,i)=>({name,existing:i<2})),target_path:target,sha256:'a'.repeat(64),size_bytes:3},
-      'archive-approve':{approved:true}
+      'archive-approve':{approved:true},
+      'archive-simulate':{mode:'archive-simulation',queue_id:id,review_id:id,checked_at:new Date().toISOString(),steps:steps.map((name,i)=>({name,existing:i<2})),target_path:target,sha256:'a'.repeat(64),size_bytes:3}
     };
     expect(Object.keys(responses)).toContain(action);
     if(action==='archive-approve'){
@@ -41,5 +42,14 @@ test('painel Drive exige conferência individual e não envia documentos',async(
   await testInfo.attach('Conferência individual',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
   await page.getByRole('checkbox').check();await submit.click();
   await expect(page.getByRole('status')).toHaveText(/Aprovação registrada para TEST-01/);
-  expect(actions).toEqual(['status','archive-plan','archive-review','archive-approve','archive-plan']);
+  await expect(page.getByRole('button',{name:'Simular piloto OLD-01'})).toHaveCount(0);
+  await page.getByRole('button',{name:'Simular piloto TEST-01'}).click();
+  await expect(page.getByRole('status')).toHaveText(/Simulação concluída para TEST-01/);
+  await expect(page.getByText('2026 — Seria reutilizada')).toBeVisible();
+  await expect(page.getByText('08. Agosto — Seria criada')).toBeVisible();
+  await expect(page.getByText('Arquivo previsto • ALUGUEL_TEST-01_2026-08_01.pdf')).toBeVisible();
+  await expect(page.getByRole('checkbox')).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await testInfo.attach('Piloto em modo de leitura',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+  expect(actions).toEqual(['status','archive-plan','archive-review','archive-approve','archive-plan','archive-simulate']);
 });

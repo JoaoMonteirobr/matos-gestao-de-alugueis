@@ -2,7 +2,7 @@
 function createDrivePanel(env) {
   "use strict";
   const scope="https://www.googleapis.com/auth/drive.file";
-  const actions={status:"GET",start:"POST",verify:"POST",picker:"POST","picker-folders":"POST","audit-folders":"POST","receipt-preview":"POST","picker-receipts":"POST","receipt-check":"POST","archive-plan":"POST","archive-review":"POST","archive-approve":"POST"};
+  const actions={status:"GET",start:"POST",verify:"POST",picker:"POST","picker-folders":"POST","audit-folders":"POST","receipt-preview":"POST","picker-receipts":"POST","receipt-check":"POST","archive-plan":"POST","archive-review":"POST","archive-approve":"POST","archive-simulate":"POST"};
   function identity(){
     const s=env.session();
     return s&&s.role==="admin"&&s.superadmin===true&&typeof s.id==="string"&&s.id&&typeof s.token==="string"&&s.token?s:null;
@@ -92,19 +92,31 @@ function createDrivePanel(env) {
       const list=doc.createElement("ul");for(const item of d.items){const li=doc.createElement("li");li.textContent=item.code+" — "+item.competence.slice(0,7)+" — "+labels[item.status];list.append(li);}
       auditOutput.replaceChildren(h,note,list);report("Conferência de conteúdo concluída. Envios automáticos desativados.");
     }
-    async function reviewItem(item,area){
+    async function reviewItem(item,area,simulation=false){
       if(!alive()||busy)return;
       setBusy(true);
       try{
-        const d=await call("archive-review",s,{queue_id:item.queue_id});
+        area.replaceChildren();
+        const d=await call(simulation?"archive-simulate":"archive-review",s,{queue_id:item.queue_id});
         if(!alive())return;
         if(d.queue_id!==item.queue_id||d.target_path!==item.target_path||typeof d.review_id!=="string"||!Array.isArray(d.steps)||d.steps.length!==6||d.steps.some(step=>typeof step.name!=="string"||typeof step.existing!=="boolean"))throw Error();
-        const title=doc.createElement("strong");title.textContent="Conferência individual de "+item.codigo_documental;
+        if(d.mode!==(simulation?"archive-simulation":"archive-review") || d.steps.map(step=>step.name).join("/")!==item.target_path.split("/").slice(0,-1).join("/"))throw Error();
+        const title=doc.createElement("strong");title.textContent=(simulation?"Simulação de ":"Conferência individual de ")+item.codigo_documental;
         if(!/^[a-f0-9]{64}$/.test(d.sha256)||!Number.isSafeInteger(d.size_bytes)||d.size_bytes<1)throw Error();
         const origin=doc.createElement("p");origin.textContent="Original • "+d.size_bytes.toLocaleString("pt-BR")+" bytes • SHA-256 "+d.sha256;
         const steps=doc.createElement("ol");
         for(const step of d.steps){
-          const li=doc.createElement("li");li.textContent=step.name+" — "+(step.existing?"Pasta localizada":"Conferir ausência no Drive");steps.append(li);
+          const li=doc.createElement("li");
+          const status=simulation?(step.existing?"Seria reutilizada":"Seria criada"):(step.existing?"Pasta localizada":"Conferir ausência no Drive");
+          li.textContent=step.name+" — "+status;steps.append(li);
+        }
+        if(simulation){
+          const checked=new Date(d.checked_at);
+          if(!Number.isFinite(checked.getTime()))throw Error();
+          const stamp=doc.createElement("p");stamp.textContent="Verificado em "+checked.toLocaleString("pt-BR")+".";
+          const filename=doc.createElement("p");filename.textContent="Arquivo previsto • "+item.target_path.split("/").at(-1);
+          area.replaceChildren(title,stamp,origin,steps,filename);
+          report("Simulação concluída para "+item.codigo_documental+". Nenhuma pasta ou arquivo criado.");return;
         }
         const label=doc.createElement("label"),check=doc.createElement("input");check.type="checkbox";
         label.append(check," Conferi o arquivo original e este destino no Drive completo. Confirmo a ausência de outra cópia e das pastas indicadas como ausentes.");
@@ -139,9 +151,13 @@ function createDrivePanel(env) {
         b.textContent=item.codigo_documental+" — "+item.competence.slice(0,7)+" — "+status;li.append(b);
         if(item.state!=="legacy_verified"){
           const path=doc.createElement("div");path.textContent=item.target_path;li.append(path);
-          if(item.reviewable===true){
+          if(item.reviewable===true&&!item.completed){
             const review=doc.createElement("button"),area=doc.createElement("div");review.type="button";review.className="btn secondary";
-            review.textContent="Conferir "+item.codigo_documental;review.onclick=()=>reviewItem(item,area);li.append(review,area);
+            if(item.approved_at && Date.parse(item.approved_at)+86400000>Date.now()){
+              const pilot=doc.createElement("button");pilot.type="button";pilot.className="btn secondary";
+              pilot.textContent="Simular piloto "+item.codigo_documental;pilot.onclick=()=>reviewItem(item,area,true);li.append(pilot);
+            }
+            review.textContent=(item.approved_at?"Revisar aprovação de ":"Conferir ")+item.codigo_documental;review.onclick=()=>reviewItem(item,area);li.append(review,area);
           }
         }
         list.append(li);

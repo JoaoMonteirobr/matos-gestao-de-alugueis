@@ -233,7 +233,7 @@ Deno.serve(async(req)=>{
    await db("drive_oauth_credentials","on_conflict=user_id","POST",{user_id:s.user_id,refresh_cipher:await seal(t.refresh_token,"refresh:"+s.user_id),root_verified:verified,scope:SCOPE,updated_at:new Date().toISOString()},"resolution=merge-duplicates,return=minimal");
    return plain(req,verified?"Autorização recebida; pasta Matos verificada. Sincronização permanece desativada.":"Autorização recebida; acesso à pasta Matos ainda não confirmado. Será necessário autorizá-la individualmente. Sincronização permanece desativada.");
   }
-  const archiveItem = ["archive-review","archive-approve","archive-run"].includes(action||"");
+  const archiveItem = ["archive-review","archive-approve","archive-simulate","archive-run"].includes(action||"");
   if((!archiveItem && !["start","status","verify","picker","picker-folders","audit-folders","receipt-preview","picker-receipts","receipt-check","archive-plan"].includes(action||""))||!["GET","POST"].includes(req.method))return json(req,{error:"not_found"},404);
   if((action==="status"&&req.method!=="GET")||(action!=="status"&&req.method!=="POST"))return json(req,{error:"method_not_allowed"},405);
   const origin=req.headers.get("Origin");

@@ -1,11 +1,75 @@
 // @vitest-environment node
-import {describe,it,expect,vi} from 'vitest';
+import {afterEach,describe,it,expect,vi} from 'vitest';
 import {archiveAction} from '../../supabase/functions/drive-oauth/archive.ts';
 import {runPersistentArchive,prepareArchiveReview} from '../../supabase/functions/_shared/drive-archive-persistence.mjs';
 
 const id='11111111-1111-4111-a111-111111111111';
 const actor='22222222-2222-4222-a222-222222222222';
 const deps=()=>({db:vi.fn(),storage:vi.fn(),access:vi.fn(),root:'root_folder_00001'});
+
+describe('Simulação individual em modo de leitura',()=>{
+  const root='root_folder_00001', financial='drive_finance_001';
+  const names=['04. COMPROVANTES DE PAGAMENTO','2026','11. Novembro','Rua Exemplo','TEST-01','Loja Exemplo'];
+  const sha='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+  const folder=(key,name,parents)=>({id:key,name,parents,mimeType:'application/vnd.google-apps.folder',trashed:false,ownedByMe:true,capabilities:{canAddChildren:true}});
+  function fixture(){
+    const source={id,source_version:'v1',source_path:'exemplo/recibo.jpg',source_mime:'image/jpeg',size_bytes:3,
+      target_path:[...names,'ALUGUEL_TEST-01_2026-11_01.jpg'].join('/'),competence:'2026-11-01',codigo_documental:'TEST-01',financial_id:financial};
+    const op={source:{...source},review:{rootId:root,sha256:sha,steps:names.map((name,i)=>i===0?{name,existingId:financial}:{name})},
+      review_id:id,approved_at:new Date(Date.now()-1000).toISOString(),approved_by:actor,lease_id:null,result:null};
+    const io=deps();let reads=0;
+    const state={afterRead:()=>{}};
+    io.db.mockImplementation((table,query,...options)=>{
+      expect(options).toHaveLength(0);
+      if(table==='drive_archive_sources')return [{...source}];
+      expect(table).toBe('drive_archive_operations');
+      if(++reads===2)state.afterRead();
+      return [structuredClone(op)];
+    });
+    io.storage.mockImplementation(async path=>{expect(path).toBe('exemplo/recibo.jpg');return new Response('abc');});
+    io.access.mockResolvedValue('fixture');
+    const network=vi.spyOn(globalThis,'fetch').mockImplementation(async(url,init)=>{
+      expect(init.method??'GET').toBe('GET');
+      const u=new URL(url);
+      expect(u.origin).toBe('https://www.googleapis.com');
+      if(u.pathname==='/drive/v3/files/'+root)return Response.json(folder(root,'Matos',[]));
+      expect(u.pathname).toBe('/drive/v3/files');
+      const parent=u.searchParams.get('q');
+      expect([root,financial].map(key=>"'"+key+"' in parents and trashed = false")).toContain(parent);
+      return Response.json({files:parent.includes(root)?[folder(financial,names[0],[root])]:[]});
+    });
+    return {source,op,state,io,network,run:()=>archiveAction('archive-simulate',{queue_id:id,enabled:true},actor,io)};
+  }
+  afterEach(()=>vi.restoreAllMocks());
+  it('relê a aprovação e só consulta Drive, Storage e banco',async()=>{
+    const f=fixture();
+    expect(await f.run()).toMatchObject({mode:'archive-simulation',sync_enabled:false,queue_id:id,sha256:sha,size_bytes:3,target_path:f.source.target_path,
+      steps:names.map((name,i)=>({name,existing:i===0}))});
+    expect(f.network).toHaveBeenCalledTimes(3);expect(f.io.db).toHaveBeenCalledTimes(4);
+  });
+  it.each([
+    ['aprovação expirada',f=>{f.op.approved_at=new Date(Date.now()-86400001).toISOString();}],
+    ['outro aprovador',f=>{f.op.approved_by='other';}],
+    ['tarefa em execução',f=>{f.op.lease_id=id;}],
+    ['arquivo já concluído',f=>{f.op.result={status:'archived'};}],
+    ['origem alterada',f=>{f.source.source_version='v2';}]
+  ])('recusa %s antes de abrir os serviços externos',async(_name,change)=>{
+    const f=fixture();change(f);await expect(f.run()).rejects.toThrow();
+    expect(f.io.storage).not.toHaveBeenCalled();expect(f.io.access).not.toHaveBeenCalled();
+  });
+  it('recusa conteúdo diferente com o mesmo tamanho',async()=>{
+    const f=fixture();f.io.storage.mockResolvedValue(new Response('xyz'));
+    await expect(f.run()).rejects.toThrow('source_changed');expect(f.network).not.toHaveBeenCalled();
+  });
+  it('recusa uma hierarquia diferente da aprovada',async()=>{
+    const f=fixture();delete f.op.review.steps[0].existingId;
+    await expect(f.run()).rejects.toThrow('path_changed');
+  });
+  it('descarta o resultado quando outra conferência substitui a aprovação durante as leituras',async()=>{
+    const f=fixture();f.state.afterRead=()=>{f.op.review_id='changed';};
+    await expect(f.run()).rejects.toThrow('approval_changed');
+  });
+});
 
 describe('Aprovação individual na homologação',()=>{
   it('mantém o executor bloqueado mesmo com parâmetros de ativação no pedido',async()=>{

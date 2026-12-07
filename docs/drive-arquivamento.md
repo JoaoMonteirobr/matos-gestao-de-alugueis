@@ -10,7 +10,13 @@ A migração `20261207012646_drive_archive_execution.sql` pressupõe as tabelas 
 - A aquisição da tarefa é transacional. Um trabalhador recebe um identificador de tentativa com validade de dois minutos, renovado nas verificações. A retomada de uma tentativa expirada registra a interrupção. O identificador anterior perde o direito de reservar, gravar intenções ou concluir.
 - A reserva do ID gerado pelo Google antecede a criação. As pastas compartilham uma reserva por pasta-pai e nome. O arquivo conserva a reserva pela identidade e versão da origem, vinculada também ao destino e ao hash. Uma resposta perdida exige verificação do mesmo ID.
 - O executor confere a origem e a hierarquia durante a execução. Cada criação tem uma intenção registrada. A conclusão e seu evento são gravados juntos. O histórico de execução é somente de acréscimo para o papel de serviço. O navegador recebe apenas os campos de exibição.
-- A Edge Function verifica sessão, superadministrador e origem permitida. A rota de execução desta versão sempre responde `disabled` para um pedido autorizado válido. O painel oferece somente conferência e aprovação. A configuração operacional continua sendo `DRIVE_SYNC_ENABLED=false`.
+- A Edge Function verifica sessão, superadministrador e origem permitida. A rota de execução desta versão sempre responde `disabled` para um pedido autorizado válido. A configuração operacional continua sendo `DRIVE_SYNC_ENABLED=false`.
+
+## Simulação de um comprovante aprovado
+
+No plano, escolha **Simular piloto** ao lado do comprovante. O painel exibe a hora da conferência, o SHA-256 calculado sobre os bytes atuais do original, as pastas que seriam reutilizadas ou criadas e o nome do arquivo previsto. A visibilidade da listagem continua limitada pelo escopo `drive.file` e pela conferência individual do superadministrador.
+
+A ação `archive-simulate` exige a aprovação vigente do superadministrador conectado. Antes e depois das leituras, verifica a elegibilidade da cobrança, a versão da origem e a aprovação. Uma divergência de hash, hierarquia ou destino interrompe a simulação. A ação consulta Storage e Drive sem reservar IDs, adquirir uma tarefa, renovar uma aprovação ou gravar no histórico.
 
 ## Validação reproduzível
 

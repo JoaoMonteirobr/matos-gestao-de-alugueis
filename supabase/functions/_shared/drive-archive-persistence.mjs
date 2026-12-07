@@ -55,6 +55,18 @@ async function inspectPath(job, root, drive, digest, ownedFileId) {
   return {steps,chain};
 }
 
+// A pilot only observes the approved source and the objects visible in Drive.
+export async function simulateArchive(source, review, {root,drive,readBytes}) {
+  const bytes = await readBytes(source);
+  const sha256 = await hash(bytes);
+  if (bytes.length !== source.size_bytes || sha256 !== review.sha256) throw fail('source_changed');
+  const {steps} = await inspectPath(source,root,drive,sha256);
+  if (review.rootId !== root || review.steps?.length !== steps.length || steps.some((step,i) =>
+    step.name !== review.steps[i]?.name || step.existingId !== review.steps[i]?.existingId)) throw fail('path_changed');
+  return {steps:steps.map(step=>({name:step.name,existing:!!step.existingId})),
+    target_path:source.target_path,sha256,size_bytes:bytes.length};
+}
+
 const fileBinding = (source,sha256,rootId) => ({queueId:source.id,sourceVersion:source.source_version,sha256,rootId,targetPath:source.target_path});
 export async function prepareArchiveReview(source, actor, {root,drive,readBytes,transition,findReservation}) {
   const sha256 = await hash(await readBytes(source));
