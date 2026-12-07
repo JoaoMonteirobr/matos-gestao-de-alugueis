@@ -2,7 +2,7 @@
 function createDrivePanel(env) {
   "use strict";
   const scope="https://www.googleapis.com/auth/drive.file";
-  const actions={status:"GET",start:"POST",verify:"POST",picker:"POST","picker-folders":"POST","audit-folders":"POST","receipt-preview":"POST","picker-receipts":"POST","receipt-check":"POST"};
+  const actions={status:"GET",start:"POST",verify:"POST",picker:"POST","picker-folders":"POST","audit-folders":"POST","receipt-preview":"POST","picker-receipts":"POST","receipt-check":"POST","archive-plan":"POST"};
   function identity(){
     const s=env.session();
     return s&&s.role==="admin"&&s.superadmin===true&&typeof s.id==="string"&&s.id&&typeof s.token==="string"&&s.token?s:null;
@@ -44,14 +44,14 @@ function createDrivePanel(env) {
     const state=doc.createElement("p");state.setAttribute("role","status");state.setAttribute("aria-live","polite");
     const controls=doc.createElement("div");controls.className="telegram-actions";
     const button=(label)=>{const b=doc.createElement("button");b.type="button";b.className="btn secondary";b.textContent=label;controls.append(b);return b;};
-    const refresh=button("Atualizar situação"),start=button("Conectar conta Google"),verify=button("Validar pasta Matos"),select=button("Selecionar pasta Matos"),audit=button("Conferir permissões dos imóveis"),authorize=button("Autorizar subpastas em lote"),simulate=button("Simular arquivamento de comprovantes"),authorizeReceipts=button("Autorizar pastas e comprovantes financeiros"),checkReceipts=button("Conferir conteúdo dos comprovantes");
+    const refresh=button("Atualizar situação"),start=button("Conectar conta Google"),verify=button("Validar pasta Matos"),select=button("Selecionar pasta Matos"),audit=button("Conferir permissões dos imóveis"),authorize=button("Autorizar subpastas em lote"),simulate=button("Simular arquivamento de comprovantes"),authorizeReceipts=button("Autorizar pastas e comprovantes financeiros"),checkReceipts=button("Conferir conteúdo dos comprovantes"),archivePlan=button("Plano e histórico de arquivamento");
     const auditOutput=doc.createElement("div");auditOutput.setAttribute("aria-live","polite");
     const link=doc.createElement("a");link.textContent="Abrir autorização do Google";link.className="btn primary";link.target="_blank";link.rel="noopener noreferrer";link.hidden=true;controls.append(link);
     box.append(heading,description,state,controls,auditOutput);container.replaceChildren(box);
     let busy=false,expiry=0,timer;
     function alive(){return same(s)&&env.active(container)&&box.isConnected;}
     function clearLink(){if(timer)env.clearTimeout(timer);link.removeAttribute("href");link.hidden=true;expiry=0;}
-    function setBusy(value){busy=value;for(const b of [refresh,start,verify,select,audit,authorize,simulate,authorizeReceipts,checkReceipts])b.disabled=value;}
+    function setBusy(value){busy=value;for(const b of [refresh,start,verify,select,audit,authorize,simulate,authorizeReceipts,checkReceipts,archivePlan])b.disabled=value;}
     function report(msg){if(alive())state.textContent=msg;}
     function showStatus(d){
       if(typeof d.authorized!=="boolean"||typeof d.root_verified!=="boolean"||(!d.authorized&&d.root_verified))throw new Error("Resposta de segurança inválida.");
@@ -91,6 +91,16 @@ function createDrivePanel(env) {
       const list=doc.createElement("ul");for(const item of d.items){const li=doc.createElement("li");li.textContent=item.code+" — "+item.competence.slice(0,7)+" — "+labels[item.status];list.append(li);}
       auditOutput.replaceChildren(h,note,list);report("Conferência de conteúdo concluída. Envios automáticos desativados.");
     }
+    function showArchivePlan(d){
+      const labels={legacy_verified:"Cópia existente verificada — preservar",blocked_missing_month:"Pasta mensal a preparar — bloqueado",blocked_reconciliation:"Conferência atual do destino necessária — bloqueado",blocked_review:"Revisão necessária — bloqueado",inactive:"Plano inativo"};
+      if(d.mode!=="archive-plan"||!Number.isInteger(d.total)||d.total<0||!Number.isInteger(d.events)||d.events<0||!Array.isArray(d.items)||d.items.length>100||!Array.isArray(d.history)||d.history.length>100||d.items.some(x=>typeof x.codigo_documental!=="string"||typeof x.competence!=="string"||typeof x.target_path!=="string"||!Object.hasOwn(labels,x.state))||d.history.some(x=>!Object.hasOwn(labels,x.event)||typeof x.event_at!=="string"))throw new Error("Resposta de segurança inválida.");
+      const h=doc.createElement("h4");h.textContent="Plano: "+d.total+" comprovantes, "+d.items.filter(x=>x.state==="legacy_verified").length+" cópias existentes reconhecidas.";
+      const note=doc.createElement("p");note.textContent="Envios desativados. As cópias existentes ficam onde estão; os destinos exibidos são propostas, não pastas criadas.";
+      const list=doc.createElement("ul");for(const item of d.items){const li=doc.createElement("li");const b=doc.createElement("strong");b.textContent=item.codigo_documental+" — "+item.competence.slice(0,7)+" — "+labels[item.state];li.append(b);if(item.state!=="legacy_verified"){const path=doc.createElement("div");path.textContent=item.target_path;li.append(path);}list.append(li);}
+      const historyHeading=doc.createElement("h4");historyHeading.textContent="Histórico — "+d.events+" registros";
+      const history=doc.createElement("ul");for(const event of d.history){const li=doc.createElement("li");const info=event.drive_archive_plan;const dt=new Date(event.event_at);li.textContent=(Number.isNaN(dt.getTime())?"Data indisponível":dt.toLocaleString("pt-BR"))+" — "+(info?.codigo_documental||"Registro")+" — "+labels[event.event];history.append(li);}
+      auditOutput.replaceChildren(h,note,list,historyHeading,history);report("Plano conferido. Nenhum arquivo enviado.");
+    }
     async function run(action){
       if(!alive()||busy)return;
       clearLink();setBusy(true);report("Consultando integração…");
@@ -108,6 +118,8 @@ function createDrivePanel(env) {
           showReceiptPreview(d);
         }else if(action==="audit-folders"){
           showAudit(d);
+        }else if(action==="archive-plan"){
+          showArchivePlan(d);
         }else if(action==="receipt-check"){
           showReceiptCheck(d);
         }else if(action==="picker"||action==="picker-folders"||action==="picker-receipts"){
@@ -138,7 +150,7 @@ function createDrivePanel(env) {
       }catch(e){if(alive())report(["Acesso não autorizado ou origem não liberada.","Configuração OAuth indisponível.","Resposta de segurança inválida.","Somente a pasta Matos pode ser selecionada.","Selecione apenas as pastas autorizadas da Matos.","Google Picker ainda não configurado.","Não foi possível carregar o Google Picker."].includes(e.message)?e.message:"Não foi possível consultar a integração. Verifique a conexão e tente novamente.");}
       finally{if(alive())setBusy(false);else clearLink();}
     }
-    refresh.onclick=()=>run("status");start.onclick=()=>run("start");verify.onclick=()=>run("verify");select.onclick=()=>run("picker");audit.onclick=()=>run("audit-folders");authorize.onclick=()=>run("picker-folders");simulate.onclick=()=>run("receipt-preview");authorizeReceipts.onclick=()=>run("picker-receipts");checkReceipts.onclick=()=>run("receipt-check");
+    refresh.onclick=()=>run("status");start.onclick=()=>run("start");verify.onclick=()=>run("verify");select.onclick=()=>run("picker");audit.onclick=()=>run("audit-folders");authorize.onclick=()=>run("picker-folders");simulate.onclick=()=>run("receipt-preview");authorizeReceipts.onclick=()=>run("picker-receipts");checkReceipts.onclick=()=>run("receipt-check");archivePlan.onclick=()=>run("archive-plan");
     await run("status");
   }
   function validPickerConfig(d){return !!d&&d.sync_enabled===false&&d.authorized===true&&typeof d.root_id==="string"&&/^[A-Za-z0-9_-]{10,200}$/.test(d.root_id)&&typeof d.app_id==="string"&&/^[0-9]{6,20}$/.test(d.app_id)&&typeof d.developer_key==="string"&&/^AIza[A-Za-z0-9_-]{30,80}$/.test(d.developer_key)&&typeof d.access_token==="string"&&d.access_token.length>0&&d.access_token.length<8192&&Number.isInteger(d.expires_in)&&d.expires_in>0&&d.expires_in<=7200;}
