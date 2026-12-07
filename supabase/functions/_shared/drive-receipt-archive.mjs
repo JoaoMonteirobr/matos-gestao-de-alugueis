@@ -12,7 +12,7 @@ function matchFile(f,{id,parent,name,sha,size,key}){
 export async function archiveReceipt(job,io,{enabled=false}={}){
  // Disabled by default: even storage reads and reservation calls are skipped.
  if(enabled!==true)return {status:"disabled"};
- if(!job||job.status!=="approved"||!job.active||!validId(job.id)||!validId(job.source_object_id)||typeof job.source_version!=="string"||!job.source_version||!validId(job.root_id)||!validId(job.destination_id)||!mimeExt[job.source_mime]||!Number.isSafeInteger(job.size_bytes)||job.size_bytes<1||job.size_bytes>20*1024*1024)throw fail("invalid_job");
+ if(job?.status!=="approved"||!job.active||!validId(job.id)||!validId(job.source_object_id)||typeof job.source_version!=="string"||!job.source_version||!validId(job.root_id)||!validId(job.destination_id)||!mimeExt[job.source_mime]||!Number.isSafeInteger(job.size_bytes)||job.size_bytes<1||job.size_bytes>20*1024*1024)throw fail("invalid_job");
  const name=job.filename;
  if(typeof name!=="string"||!/^ALUGUEL_[A-Z0-9-]+_\d{4}-(0[1-9]|1[0-2])_\d{2}\.(pdf|jpg|png)$/.test(name)||!name.endsWith("."+mimeExt[job.source_mime]))throw fail("invalid_filename");
  // The server resolves the destination from stored mapping; every ancestor
@@ -36,7 +36,7 @@ export async function archiveReceipt(job,io,{enabled=false}={}){
  // reserveId MUST atomically persist or return the same Google-generated ID
  // for this job; do not upload if persistence or current approval cannot be verified.
  const reserved=await io.reserveId(job,key,sha);
- if(!reserved||reserved.durable!==true||!validId(reserved.id))throw fail("reservation_missing");
+ if(reserved?.durable!==true||!validId(reserved.id))throw fail("reservation_missing");
  const expected={id:reserved.id,parent:job.destination_id,name,sha,size:job.size_bytes,key};
  const current=await io.getFile(reserved.id);
  if(current!==null){
@@ -57,7 +57,7 @@ export async function archiveReceipt(job,io,{enabled=false}={}){
 export function googleReceiptCreateAdapter(accessToken,fetcher=fetch){
  if(typeof accessToken!=="string"||!accessToken)throw fail("missing_google_token");
  const auth={Authorization:"Bearer "+accessToken};
- const fields="id,name,parents,size,sha256Checksum,appProperties,trashed";
+ const fields="id,name,parents,size,sha256Checksum,appProperties,trashed,mimeType,ownedByMe,capabilities(canAddChildren)";
  const request=async(url,init={})=>fetcher(url,{...init,redirect:"error",signal:AbortSignal.timeout(20000),headers:{...auth,...init.headers}});
  const checked=async r=>{if(!r.ok){const e=fail("drive_request_failed");e.status=r.status;throw e;}return r.json();};
  return {
@@ -71,6 +71,10 @@ export function googleReceiptCreateAdapter(accessToken,fetcher=fetch){
    const r=await request("https://www.googleapis.com/drive/v3/files/"+encodeURIComponent(id)+"?fields="+encodeURIComponent(fields));
    if(r.status===404)return null;
    return checked(r);
+  },
+  async createFolder({id,parent,name,key}){
+   if(!validId(id)||!validId(parent)||typeof name!=="string"||name.length===0||name.length>120||name==="."||name===".."||Array.from(name).some(ch=>ch==="/"||ch==="\\"||ch.charCodeAt(0)<32)||!(/^[a-f0-9]{64}$/).test(key))throw fail("invalid_folder");
+   return checked(await request("https://www.googleapis.com/drive/v3/files?fields="+encodeURIComponent(fields),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,name,mimeType:folderMime,parents:[parent],appProperties:{matosFolderKey:key}})}));
   },
   async createFile({id,parent,name,mime,bytes,key,sha}){
    if(!validId(id)||!validId(parent)||!mimeExt[mime]||!(bytes instanceof Uint8Array)||!bytes.byteLength||bytes.byteLength>20*1024*1024||!(/^[a-f0-9]{64}$/).test(key)||!(/^[a-f0-9]{64}$/).test(sha))throw fail("invalid_upload");
