@@ -62,7 +62,7 @@ describe('Google Drive: segurança do painel de homologação', () => {
       expect.objectContaining({ method: 'GET', cache: 'no-store', credentials: 'omit', redirect: 'error' }),
     );
     expect(container.textContent).toContain('Sincronização desativada.');
-    expect(container.querySelectorAll('button')).toHaveLength(9);
+    expect(container.querySelectorAll('button')).toHaveLength(10);
     expect(container.querySelector('a').hasAttribute('href')).toBe(false);
   });
   it('valida URL do Google, callback, escopo e PKCE', () => {
@@ -229,5 +229,21 @@ describe('Autorização e conferência financeira',()=>{
     await expect(api.call('receipt-check',snapshot)).resolves.toMatchObject({mode:'receipt-verification',sync_enabled:false});
     expect(context.fetch).toHaveBeenCalledWith(base+'/functions/v1/drive-oauth/receipt-check',expect.objectContaining({method:'POST',cache:'no-store',credentials:'omit'}));
     expect(context.fetch.mock.calls[0][1].body).toBeUndefined();
+  });
+});
+
+describe('Plano e histórico de arquivamento',()=>{
+  it('impede consulta do plano pelo operador',async()=>{
+    const {api,context}=setup('admin',false);
+    await expect(api.call('archive-plan',snapshot)).rejects.toThrow();
+    expect(context.fetch).not.toHaveBeenCalled();
+  });
+  it('permite apenas planejamento autenticado, não execução',async()=>{
+    const {api,context}=setup();
+    context.fetch.mockResolvedValueOnce({ok:true,json:async()=>({mode:'archive-plan',items:[],history:[],sync_enabled:false})});
+    await expect(api.call('archive-plan',snapshot)).resolves.toMatchObject({mode:'archive-plan',sync_enabled:false});
+    expect(context.fetch).toHaveBeenCalledWith(base+'/functions/v1/drive-oauth/archive-plan',expect.objectContaining({method:'POST',cache:'no-store',credentials:'omit'}));
+    expect(context.fetch.mock.calls[0][1].body).toBeUndefined();
+    await expect(api.call('archive-execute',snapshot)).rejects.toThrow();
   });
 });
