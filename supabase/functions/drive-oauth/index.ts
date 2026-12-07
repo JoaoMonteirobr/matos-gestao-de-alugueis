@@ -184,7 +184,7 @@ async function auditReceiptContents(access:string){
      else if(String(d.size)!==String(x.size_bytes))status="diferente";
      else {
       const parts=x.source_path.split("/");
-      if(parts.length>16||parts.some(s=>!s||s==="."||s===".."||/[\\\x00-\x1f]/.test(s))||!Number.isSafeInteger(x.size_bytes)||x.size_bytes<1||x.size_bytes>2097152)throw new Error("invalid source");
+      if(parts.length>16||parts.some(s=>!s||s==="."||s===".."||Array.from(s).some(ch=>ch.charCodeAt(0)<32||ch.charCodeAt(0)===92))||!Number.isSafeInteger(x.size_bytes)||x.size_bytes<1||x.size_bytes>2097152)throw new Error("invalid source");
       const url=base+"/storage/v1/object/authenticated/comprovantes/"+parts.map(encodeURIComponent).join("/");
       const response=await net(url,{headers:{apikey:service,Authorization:"Bearer "+service,"Cache-Control":"no-cache"}});
       if(!response.ok||!response.body)throw new Error("source unavailable");
@@ -232,12 +232,21 @@ Deno.serve(async(req)=>{
    await db("drive_oauth_credentials","on_conflict=user_id","POST",{user_id:s.user_id,refresh_cipher:await seal(t.refresh_token,"refresh:"+s.user_id),root_verified:verified,scope:SCOPE,updated_at:new Date().toISOString()},"resolution=merge-duplicates,return=minimal");
    return plain(req,verified?"Autorização recebida; pasta Matos verificada. Sincronização permanece desativada.":"Autorização recebida; acesso à pasta Matos ainda não confirmado. Será necessário autorizá-la individualmente. Sincronização permanece desativada.");
   }
-  if(!["start","status","verify","picker","picker-folders","audit-folders","receipt-preview","picker-receipts","receipt-check"].includes(action||"")||!["GET","POST"].includes(req.method))return json(req,{error:"not_found"},404);
+  if(!["start","status","verify","picker","picker-folders","audit-folders","receipt-preview","picker-receipts","receipt-check","archive-plan"].includes(action||"")||!["GET","POST"].includes(req.method))return json(req,{error:"not_found"},404);
   if((action==="status"&&req.method!=="GET")||(action!=="status"&&req.method!=="POST"))return json(req,{error:"method_not_allowed"},405);
   const origin=req.headers.get("Origin");
   if(origin&&!allowedOrigins().includes(origin))return json(req,{error:"origin_not_allowed"},403);
   const user=await admin(req);
   if(!user)return json(req,{error:"superadmin_required"},403);
+  if(action==="archive-plan"){
+   if(!origin||!allowedOrigins().includes(origin))return json(req,{error:"origin_not_allowed"},403);
+   const result=await db("rpc/drive_prepare_archive","","POST",{});
+   if(!result||result.mode!=="archive-plan"||result.sync_enabled!==false)throw new Error("invalid archive plan");
+   const items=await db("drive_archive_plan","active=eq.true&select=codigo_documental,competence,state,target_path,prepared_at&order=competence.asc,codigo_documental.asc&limit=100");
+   const history=await db("drive_archive_events","select=event,event_at,drive_archive_plan(codigo_documental,competence)&order=id.desc&limit=100");
+   if(!Array.isArray(items)||!Array.isArray(history))throw new Error("invalid archive history");
+   return json(req,{...result,items,history,display_limit:100});
+  }
   if(action==="receipt-preview"){
    if(!origin||!allowedOrigins().includes(origin))return json(req,{error:"origin_not_allowed"},403);
    const result=await db("rpc/drive_simulate_receipts","","POST",{});
