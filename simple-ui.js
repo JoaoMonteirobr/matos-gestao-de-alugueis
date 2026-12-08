@@ -170,13 +170,14 @@ async function deleteUploadedProof(path){
 }
 // Armazena o comprovante em bucket privado e só confirma o recebimento após gravação no banco.
 async function savePaymentWithProof(obj,old,file){
- var path=null,previous=old&&old.id?old:null;
+ var path=null,uploaded=false,previous=old&&old.id?old:null;
  if(file){var invalid=proofProblem(file);if(invalid)throw new Error(invalid)}
  try{
   if(file){
    var seed=typeof crypto!=='undefined'&&crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random().toString(36).slice(2);
    path=proofPath(file.name,Date.now(),seed);
    await uploadProof(path,file);
+   uploaded=true;
    obj.comprovante_path=path;
    obj.comprovante_nome=file.name.slice(0,180);
    obj.comprovante_tipo=file.type;
@@ -185,7 +186,9 @@ async function savePaymentWithProof(obj,old,file){
   if(!stored||!stored.length)throw new Error('O banco não confirmou o lançamento. Verifique antes de tentar novamente.');
   return stored[0];
  }catch(error){
-  if(path){try{await deleteUploadedProof(path)}catch(_){}}
+  // Um timeout pode ocorrer depois do commit. O comprovante precisa continuar disponível.
+  if(uploaded&&[400,401,403,404,409,422].includes(error.status)){try{await deleteUploadedProof(path)}catch(_){}}
+  else if(uploaded){throw new Error('O sistema não confirmou a resposta. Confira a cobrança antes de tentar novamente. O comprovante foi preservado.')}
   throw error
  }
 }
@@ -725,7 +728,7 @@ async function simpleReports(){
 // Centraliza cadastros técnicos e configurações administrativas.
 // Os cartões de Configurações usam o módulo vivo, nunca uma cópia de innerHTML:
 // copiar HTML descarta eventos de pesquisa, edição, exclusão e formulários.
-var settingsSections=['Imóveis','Inquilinos','Contratos','Proprietários','Acessos','Minha senha'];
+var settingsSections=['Imóveis','Inquilinos','Contratos','Proprietários','Acessos','Minha senha','Google Drive'];
 var settingsActive=null;
 var settingsRenderId=0;
 var settingsCards=[
@@ -734,7 +737,8 @@ var settingsCards=[
  ['Contratos','Prazos, reajustes, garantias e valores','file-text'],
  ['Proprietários','Dados cadastrais, telefone, repasses e contato','user-round'],
  ['Acessos','Login por telefone ou e-mail, permissões e senhas','shield-check'],
- ['Minha senha','Alterar minha senha com confirmação da senha atual','key-round']
+ ['Minha senha','Alterar minha senha com confirmação da senha atual','key-round'],
+ ['Google Drive','Autorizar e validar a integração documental (sincronização desativada)','folder-lock']
 ];
 async function settingsHub(){
  if(!matosIsSuperAdmin){E('content').innerHTML='<div class="notice err">Configurações reservadas ao responsável pelo sistema.</div>';return}
@@ -757,7 +761,8 @@ async function renderSettingsSection(){
  if(!C)return;
  C.innerHTML='<div class="panel">Carregando '+esc(section)+'...</div>';
  try{
-  if(section==='Minha senha')await window.MatosMasterSecurity.passwordPanel();
+  if(section==='Google Drive')await window.MatosDrivePanel.mount(C);
+  else if(section==='Minha senha')await window.MatosMasterSecurity.passwordPanel();
   else if(section==='Acessos')await accesses();
   else if(section==='Contratos')await contractsPage();
   else await modulePage();

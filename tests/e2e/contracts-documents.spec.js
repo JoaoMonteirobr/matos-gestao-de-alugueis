@@ -8,7 +8,7 @@ const DOCUMENT='40000000-0000-4000-8000-000000000004';
 const samplePdf={name:'Contrato assinado.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF')};
 
 async function openContracts(page,role='admin'){
- test.skip(Boolean(process.env.PLAYWRIGHT_BASE_URL)||process.env.MATOS_E2E_EXTERNAL==='1',
+ test.skip(!['localhost','127.0.0.1','[::1]'].includes(new URL(test.info().project.use.baseURL).hostname)||process.env.MATOS_E2E_EXTERNAL==='1',
   'Fluxo de contratos usa dados simulados somente no build local, sem alterar produção.');
  const now=[{
   id:CONTRACT,imovel_id:PROPERTY,inquilino_id:TENANT,
@@ -29,7 +29,7 @@ async function openContracts(page,role='admin'){
   });
   requests.push({pathname:url.pathname,method});
   if(url.pathname==='/auth/v1/user')return respond({id:USER,email:'teste@example.invalid'});
-  if (url.pathname === '/rest/v1/rpc/matos_is_superadmin') return respond(true);
+  if (url.pathname === '/rest/v1/rpc/matos_is_superadmin') return respond(role==='admin');
     if (url.pathname === '/rest/v1/rpc/matos_notificacoes_inbox') {
       return respond({total:0,items:[]});
     }
@@ -78,7 +78,7 @@ async function openContracts(page,role='admin'){
  await page.goto('/');
  await expect(page.locator('#notify_bell')).toBeVisible();
  await page.evaluate(()=>goQuick('Contratos'));
- await expect(page.locator('.contracts-table')).toBeVisible();
+ if(role==='admin')await expect(page.locator('.contracts-table')).toBeVisible();
  return {docs,now,requests,counts:()=>({uploads,deletions})};
 }
 
@@ -87,7 +87,7 @@ test('administrador anexa PDF e exclusão não apaga contrato com documento',asy
  const state=await openContracts(page);
  await expect(page.getByRole('button',{name:'Anexar PDF'})).toBeVisible();
  await page.locator('[data-contract-file]').setInputFiles(samplePdf);
- await expect(page.getByRole('button',{name:'Ver PDF'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Ver PDF',exact:true})).toBeVisible();
  expect(state.counts().uploads).toBe(1);
  expect(state.docs).toHaveLength(1);
  page.on('dialog',d=>d.accept());
@@ -116,10 +116,12 @@ test('cadastro permite PDF opcional e fica disponível também em Configuraçõe
  expect(state.counts().uploads).toBe(0);
 });
 
-test('perfil de consulta vê PDF, mas não consegue anexar, editar ou excluir',async({page})=>{
- await openContracts(page,'proprietario_consulta');
- await expect(page.locator('.contracts-table')).toBeVisible();
- await expect(page.locator('.contracts-table')).toContainText('Sem PDF anexado');
+test('perfil de consulta não acessa a gestão de contratos pelo menu nem por atalho',async({page})=>{
+ const state=await openContracts(page,'proprietario_consulta');
+ await expect(page.getByRole('heading',{name:'Dashboard',exact:true})).toBeVisible();
+ await expect(page.locator('.side [data-page="Contratos"]')).toHaveCount(0);
+ await expect(page.locator('.contracts-table')).toHaveCount(0);
+ expect(state.counts()).toEqual({uploads:0,deletions:0});
  await expect(page.getByRole('button',{name:'Novo contrato'})).toHaveCount(0);
  await expect(page.locator('[data-contract-delete]')).toHaveCount(0);
  await expect(page.locator('[data-contract-attach]')).toHaveCount(0);

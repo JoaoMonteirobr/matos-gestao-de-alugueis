@@ -29,10 +29,22 @@ describe('Informar pagamento', () => {
     expect(P.proofPath('Comprovante PIX (março).pdf', 123, 'abc')).toBe('pagamentos/123-abc.pdf');
   });
 
+  it('só limpa um anexo recém-criado após recusa definitiva da cobrança',async()=>{
+    const src=read('simple-ui.js');
+    const block=src.slice(src.indexOf('// Comprovante de pagamento'),src.indexOf('// Comprovantes privados:'));
+    for(const [uploadOK,databaseError,deletes] of [[true,new TypeError('network'),0],[true,Object.assign(Error(),{status:409}),1],[false,null,0]]){
+      const methods=[];
+      const request=async(_url,options)=>{methods.push(options.method);return {ok:uploadOK};};
+      const save=new Function('fetch','SUPA_URL','KEY','session','dbInsert',block+';return savePaymentWithProof')(request,'https://matos.test','fixture',{access_token:'fixture'},async()=>{throw databaseError});
+      await expect(save({},null,{name:'fixture.webp',size:3,type:'image/webp'})).rejects.toThrow();
+      expect(methods.filter(method=>method==='DELETE')).toHaveLength(deletes);
+    }
+  });
+
   it('salva a forma de pagamento escolhida', () => {
     const src = read('simple-ui.js');
     const fn = src.slice(src.indexOf('function openPayment('), src.indexOf('// Comprovante de pagamento'));
     expect(fn).toContain("forma_pagamento:E('pay_method').value");
-    expect(read('index.html')).toContain('/simple-ui.js?v=26');
+    expect(read('index.html')).toContain('/simple-ui.js?v=34');
   });
 });

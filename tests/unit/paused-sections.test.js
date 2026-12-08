@@ -36,7 +36,11 @@ describe('pausa temporária de Repasses, Documentos e Vistorias',()=>{
   });
   it('impede abrir aba pausada pelo menu, atalho ou carregamento direto',()=>{
     expect(app).toContain("function goQuick(p){page=isMatosSectionPaused(p)?'Dashboard':p;shell()}");
-    expect(app).toContain('menus=menus.filter(function(x){return !isMatosSectionPaused(x)})');
+    const config = new Function(app.slice(app.indexOf('var adminMenus='), app.indexOf('var tables=')) + ';return matosMenuForRole;')();
+    for (const role of ['admin', 'proprietario', 'proprietario_consulta', 'inquilino']) {
+      for (const section of disabled) expect(config(role, true)).not.toContain(section);
+    }
+    expect(app).toContain('menus=matosMenuForRole(currentRole,matosIsSuperAdmin)');
     expect(app).toContain("if(isMatosSectionPaused(page)){page='Dashboard';return shell()}");
     expect(ui).toContain("if(isMatosSectionPaused(page)){page='Dashboard';return shell()}");
     expect(finance).toContain("if(!isMatosSectionPaused('Repasses'))");
@@ -49,8 +53,8 @@ describe('pausa temporária de Repasses, Documentos e Vistorias',()=>{
     expect(files).toContain('async function documentosPage()');
     expect(files).toContain('async function vistoriasPage()');
     expect(ui).toContain('async function simpleReports()');
-    expect(index).toContain('/app1.js?v=20261123-2');
-    expect(index).toContain('/simple-ui.js?v=26');
+    expect(index).toContain('/app1.js?v=20261204-2');
+    expect(index).toContain('/simple-ui.js?v=34');
     expect(index).toContain('/owner-finance.js?v=20261108-3');
     expect(index).toContain('/property-files.js?v=20261108-3');
   });
