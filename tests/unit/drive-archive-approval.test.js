@@ -71,6 +71,22 @@ describe('Simulação individual em modo de leitura',()=>{
   });
 });
 
+describe('Liberação individual no painel',()=>{
+  const request={queue_id:id,review_id:id,confirmed:true};
+  it('usa a identidade da sessão e a raiz configurada no servidor',async()=>{
+    const io=deps();io.db.mockResolvedValue({released:true});
+    const result=await archiveAction('archive-release',{...request,actor:'outro',root:'outra'},actor,io);
+    expect(io.db).toHaveBeenCalledExactlyOnceWith('rpc/drive_release_manual_upload','','POST',{p_queue:id,p_review:id,p_actor:actor,p_root:io.root});
+    expect(result).toEqual({mode:'archive-release',queue_id:id,review_id:id,released:true,sync_enabled:false});
+    expect(io.access).not.toHaveBeenCalled();expect(io.storage).not.toHaveBeenCalled();
+  });
+  it.each([{confirmed:false},{confirmed:'true'},{review_id:'inválido'}])('exige revisão e confirmação explícitas (%j)',async patch=>{
+    const io=deps();
+    await expect(archiveAction('archive-release',{...request,...patch},actor,io)).rejects.toThrow('manual_confirmation_required');
+    expect(io.db).not.toHaveBeenCalled();
+  });
+});
+
 describe('Envio manual de uma única revisão liberada',()=>{
   function fixture(){
     const io=deps(), request={queue_id:id,review_id:id,confirmed:true};

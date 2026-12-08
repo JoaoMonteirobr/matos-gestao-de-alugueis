@@ -18,5 +18,18 @@ insert into drive_archive_plan select id,source_object_id,source_version,target_
 insert into storage.objects select source_object_id,source_version,source_path,'comprovantes',null,false,'{"size":3}' from drive_receipt_queue;
 insert into public.drive_imoveis select imovel_id,codigo_documental,'validado' from drive_receipt_queue;
 insert into public.cobrancas select charge_id,'pago',source_path,imovel_id,tenant_id,competence,source_mime from drive_receipt_queue;
+alter table drive_receipt_queue alter id set default gen_random_uuid(), add unique(source_object_id,source_version), add target_month_folder_id text, add simulated_at timestamptz;
+alter table drive_archive_plan add prepared_at timestamptz default now();
+alter table drive_receipt_verifications add drive_file_id text, add status text, add source_sha256 text, add drive_sha256 text;
+alter table drive_receipt_inventory add drive_file_id text;
+alter table cobrancas add primary key(id);
+create table public.imoveis(id uuid primary key,endereco text,numero text);
+create table public.inquilinos(id uuid primary key,nome text);
+insert into imoveis select imovel_id,'Rua Teste','' from drive_receipt_queue;
+insert into inquilinos select tenant_id,'Inquilino Teste' from drive_receipt_queue;
+create table public.drive_archive_events(id bigint generated always as identity primary key,queue_id uuid,event text,operation_key text unique,details jsonb default '{}',event_at timestamptz default now());
+grant insert,update on drive_receipt_queue,drive_archive_plan to service_role;
+grant insert on drive_archive_events to service_role;
+grant usage on all sequences in schema public to service_role;
 grant usage on schema storage to service_role;
 grant select on all tables in schema storage,public to service_role;

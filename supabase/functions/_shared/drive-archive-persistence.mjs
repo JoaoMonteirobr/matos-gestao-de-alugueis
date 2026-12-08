@@ -1,4 +1,5 @@
 import { executeArchiveJob } from './drive-archive-worker.mjs';
+import { receiptExtension } from './drive-receipt-archive.mjs';
 
 const folder = 'application/vnd.google-apps.folder';
 const validId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{10,200}$/.test(id);
@@ -21,9 +22,9 @@ async function inspectPath(job, root, drive, digest, ownedFileId) {
   const filename = parts.pop();
   if (parts[0] !== '04. COMPROVANTES DE PAGAMENTO' || parts[1] !== job.competence.slice(0,4) ||
       parts[2].slice(0,2) !== job.competence.slice(5,7) || parts[4] !== job.codigo_documental ||
-      !/^[A-Z0-9-]+$/.test(job.codigo_documental) || !['application/pdf','image/png','image/jpeg'].includes(job.source_mime) ||
+      !/^[A-Z0-9-]+$/.test(job.codigo_documental) || !receiptExtension(job.source_mime) ||
       filename !== 'ALUGUEL_' + job.codigo_documental + '_' + job.competence.slice(0,7) + '_01.' +
-        ({'application/pdf':'pdf','image/png':'png','image/jpeg':'jpg'})[job.source_mime]) throw fail('invalid_path');
+        receiptExtension(job.source_mime)) throw fail('invalid_path');
   let parent = root;
   const chain = [await drive.getFile(root)];
   verifyFolder(chain[0],root);

@@ -170,13 +170,14 @@ async function deleteUploadedProof(path){
 }
 // Armazena o comprovante em bucket privado e só confirma o recebimento após gravação no banco.
 async function savePaymentWithProof(obj,old,file){
- var path=null,previous=old&&old.id?old:null;
+ var path=null,uploaded=false,previous=old&&old.id?old:null;
  if(file){var invalid=proofProblem(file);if(invalid)throw new Error(invalid)}
  try{
   if(file){
    var seed=typeof crypto!=='undefined'&&crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random().toString(36).slice(2);
    path=proofPath(file.name,Date.now(),seed);
    await uploadProof(path,file);
+   uploaded=true;
    obj.comprovante_path=path;
    obj.comprovante_nome=file.name.slice(0,180);
    obj.comprovante_tipo=file.type;
@@ -185,7 +186,9 @@ async function savePaymentWithProof(obj,old,file){
   if(!stored||!stored.length)throw new Error('O banco não confirmou o lançamento. Verifique antes de tentar novamente.');
   return stored[0];
  }catch(error){
-  if(path){try{await deleteUploadedProof(path)}catch(_){}}
+  // Um timeout pode ocorrer depois do commit. O comprovante precisa continuar disponível.
+  if(uploaded&&[400,401,403,404,409,422].includes(error.status)){try{await deleteUploadedProof(path)}catch(_){}}
+  else if(uploaded){throw new Error('O sistema não confirmou a resposta. Confira a cobrança antes de tentar novamente. O comprovante foi preservado.')}
   throw error
  }
 }

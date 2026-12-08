@@ -18,11 +18,16 @@ No plano, escolha **Simular piloto** ao lado do comprovante. O painel exibe a ho
 
 A ação `archive-simulate` exige a aprovação vigente do superadministrador conectado. Antes e depois das leituras, verifica a elegibilidade da cobrança, a versão da origem e a aprovação. Uma divergência de hash, hierarquia ou destino interrompe a simulação. A ação consulta Storage e Drive sem reservar IDs, adquirir uma tarefa, renovar uma aprovação ou gravar no histórico.
 
-## Envio manual do piloto
+## Comprovantes novos e envio manual
 
-O cadastro de pagamentos salva o original no bucket privado `comprovantes` do Supabase. Para uma cobrança paga com original já armazenado, o piloto usa o objeto e sua versão vinculados à revisão. O Google Drive recebe uma cópia dentro do destino aprovado.
+O cadastro de pagamentos salva o original no bucket privado `comprovantes` do Supabase. Ao gravar uma cobrança paga com anexo, o banco registra a mudança na mesma transação da cobrança. Ao abrir ou atualizar o plano, o servidor processa as mudanças pendentes e confere a versão do objeto, o imóvel e a competência. PDF, JPEG, PNG e WebP têm extensão de destino explícita. Uma alteração de status ou vínculo também atualiza a elegibilidade. O painel lista as competências mais recentes primeiro e permite consultar as páginas anteriores.
 
-A liberação operacional fica registrada no histórico como `manual_upload_authorized`, vinculada a uma única combinação de `queue_id` e `review_id`. No piloto a liberação é feita no servidor para a revisão expressamente autorizada pelo responsável. A troca de revisão invalida a liberação anterior. O navegador não pode criar esse evento. O superadministrador que aprovou o comprovante pode então selecionar **Enviar cópia ao Drive** na linha correspondente.
+1. Em **Pagamentos**, registre a cobrança paga e anexe o comprovante.
+2. Abra **Configurações → Google Drive → Plano e histórico de arquivamento**. Selecione **Conferir** no imóvel e na competência correspondentes. Confira o caminho, o conteúdo e as pastas antes de marcar a confirmação e aprovar.
+3. O mesmo superadministrador pode **Simular piloto** e, quando decidir efetivar a cópia, selecionar **Liberar envio**. A liberação só vale para aquela revisão.
+4. Selecione **Enviar cópia ao Drive**. A confirmação de conclusão no painel indica que o executor verificou o SHA-256. O original permanece no Supabase.
+
+A ação `archive-release` registra `manual_upload_authorized` no servidor. Ela exige a mesma origem, raiz, revisão e identidade da aprovação vigente. A restrição de unicidade no banco torna a liberação repetida idempotente. Uma nova revisão exige nova liberação.
 
 A rota `archive-manual` exige confirmação, aprovação vigente e liberação da mesma revisão. O executor usa o bloqueio transacional e os IDs reservados para a origem e o destino. Após criar a cópia, confere o ID, o pai, o nome, o tamanho e o SHA-256 retornados pelo Google. Um novo pedido para uma operação concluída devolve o resultado registrado. Quando a resposta se perde durante uma tentativa, consulte o histórico e retome a mesma revisão com as reservas existentes.
 
@@ -30,7 +35,7 @@ A rota `archive-manual` exige confirmação, aprovação vigente e liberação d
 
 Execute `npm ci`, `npm run quality`, `npm run test:security` e `npm run test:e2e`. O teste Playwright da aprovação usa uma origem interceptada, dados fictícios e os perfis de viewport desktop e mobile.
 
-O job `archive-postgres` do PR cria PostgreSQL 17 descartável e executa `node --test tests/postgres/drive-archive.test.mjs`. Para repetir fora do CI, forneça `MATOS_TEST_DATABASE_URL` apontando para um cluster local descartável e um banco vazio chamado `matos_archive_test`. O teste cria os papéis de exemplo, instala a migração, disputa a tarefa em duas conexões e simula perda da resposta após uma criação em memória. Os serviços reais do Google ficam fora do teste.
+O job `archive-postgres` do PR cria PostgreSQL 17 descartável e executa `node --test tests/postgres/drive-archive.test.mjs`. Para repetir fora do CI, forneça `MATOS_TEST_DATABASE_URL` apontando para um cluster local descartável e um banco vazio chamado `matos_archive_test`. O teste instala as migrações, disputa a tarefa em duas conexões e simula a perda da resposta após uma criação. Uma segunda cobrança fictícia exercita o anexo WebP, a entrada na fila quando o pagamento é confirmado, o planejamento, a liberação individual e o reenvio. O serviço de Drive em memória calcula o SHA-256 a partir dos bytes recebidos. O teste verifica que houve uma única criação e que a versão original permaneceu disponível. A homologação usa o mesmo banco financeiro do sistema, portanto os lançamentos fictícios são exercitados no banco descartável.
 
 ## Retorno à versão anterior
 

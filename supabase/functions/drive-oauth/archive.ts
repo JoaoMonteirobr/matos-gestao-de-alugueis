@@ -32,6 +32,14 @@ export async function archiveAction(action:string, body:any, actor:string, servi
   if(!body || Array.isArray(body) || !uuid(body.queue_id))throw Error('invalid_item');
   const id=body.queue_id;
   const transition=(queue:string,op:string,data:unknown)=>services.db('rpc/drive_archive_transition','','POST',{p_queue:queue,p_action:op,p_data:data});
+  if(action==='archive-release'){
+    if(!uuid(body.review_id)||body.confirmed!==true)throw Error('manual_confirmation_required');
+    const result=await services.db('rpc/drive_release_manual_upload','','POST',{
+      p_queue:id,p_review:body.review_id,p_actor:actor,p_root:services.root
+    });
+    if(result?.released!==true)throw Error('release_unavailable');
+    return {mode:'archive-release',queue_id:id,review_id:body.review_id,released:true,sync_enabled:false};
+  }
   if(action==='archive-approve'){
     if(!uuid(body.review_id)||body.confirmed!==true)throw Error('invalid_review');
     const result=await transition(id,'approve',{actor,review_id:body.review_id,confirmed:true});

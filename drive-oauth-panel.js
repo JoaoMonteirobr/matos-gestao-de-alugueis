@@ -2,7 +2,7 @@
 function createDrivePanel(env) {
   "use strict";
   const scope="https://www.googleapis.com/auth/drive.file";
-  const actions={status:"GET",start:"POST",verify:"POST",picker:"POST","picker-folders":"POST","audit-folders":"POST","receipt-preview":"POST","picker-receipts":"POST","receipt-check":"POST","archive-plan":"POST","archive-review":"POST","archive-approve":"POST","archive-simulate":"POST","archive-manual":"POST"};
+  const actions={status:"GET",start:"POST",verify:"POST",picker:"POST","picker-folders":"POST","audit-folders":"POST","receipt-preview":"POST","picker-receipts":"POST","receipt-check":"POST","archive-plan":"POST","archive-review":"POST","archive-approve":"POST","archive-release":"POST","archive-simulate":"POST","archive-manual":"POST"};
   function identity(){
     const s=env.session();
     return s&&s.role==="admin"&&s.superadmin===true&&typeof s.id==="string"&&s.id&&typeof s.token==="string"&&s.token?s:null;
@@ -129,7 +129,7 @@ function createDrivePanel(env) {
             const result=await call("archive-approve",s,{queue_id:item.queue_id,review_id:d.review_id,confirmed:true});
             if(!alive())return;
             if(result.approved!==true)throw Error();
-            const plan=await call("archive-plan",s);
+            const plan=await currentPlan();
             if(alive()){showArchivePlan(plan);report("Aprovação registrada para "+item.codigo_documental+".");}
           }catch{if(alive()){area.replaceChildren();report("Atualize o plano e confira novamente a operação.");}}
           finally{if(alive())setBusy(false);}
@@ -137,6 +137,20 @@ function createDrivePanel(env) {
         area.replaceChildren(title,origin,steps,label,doc.createElement("br"),approve);
         report("Confira as pastas e o comprovante antes de aprovar.");
       }catch{report("A conferência não pôde ser concluída. Verifique a origem, as permissões e possíveis duplicidades.");}
+      finally{if(alive())setBusy(false);}
+    }
+    let planOffset=0;
+    const currentPlan=()=>call("archive-plan",s,{offset:planOffset});
+    async function releaseCopy(item){
+      if(!alive()||busy)return;
+      setBusy(true);
+      try{
+        const result=await call("archive-release",s,{queue_id:item.queue_id,review_id:item.release_review_id,confirmed:true});
+        if(!alive())return;
+        if(result.mode!=="archive-release"||result.queue_id!==item.queue_id||result.review_id!==item.release_review_id||result.released!==true)throw Error();
+        const plan=await currentPlan();
+        if(alive()){showArchivePlan(plan);report("Envio liberado para "+item.codigo_documental+". Selecione Enviar cópia ao Drive para arquivar.");}
+      }catch{report("Atualize o plano e confira a aprovação antes de liberar o envio.");}
       finally{if(alive())setBusy(false);}
     }
     async function sendCopy(item){
@@ -147,7 +161,7 @@ function createDrivePanel(env) {
         if(!alive())return;
         if(result.mode!=="archive-manual"||result.queue_id!==item.queue_id||result.review_id!==item.manual_review_id||
           !["archived","already_archived"].includes(result.status)||!/^[a-f0-9]{64}$/.test(result.sha256))throw Error();
-        const plan=await call("archive-plan",s);
+        const plan=await currentPlan();
         if(alive()){showArchivePlan(plan);report("Cópia de "+item.codigo_documental+" verificada no Drive. SHA-256 "+result.sha256);}
       }catch{report("Consulte o plano e o histórico para verificar a situação do envio de "+item.codigo_documental+".");}
       finally{if(alive())setBusy(false);}
@@ -155,20 +169,27 @@ function createDrivePanel(env) {
     function showArchivePlan(d){
       const labels={legacy_verified:"Cópia existente verificada — preservar",blocked_missing_month:"Pasta mensal a preparar — bloqueado",blocked_reconciliation:"Conferência atual do destino necessária — bloqueado",blocked_review:"Revisão necessária — bloqueado",inactive:"Plano inativo"};
       if(d.mode!=="archive-plan"||!Number.isInteger(d.total)||d.total<0||!Number.isInteger(d.events)||d.events<0||!Array.isArray(d.items)||d.items.length>100||!Array.isArray(d.history)||d.history.length>100||d.items.some(x=>typeof x.codigo_documental!=="string"||typeof x.competence!=="string"||typeof x.target_path!=="string"||!Object.hasOwn(labels,x.state))||d.history.some(x=>!Object.hasOwn(labels,x.event)||typeof x.event_at!=="string"))throw new Error("Resposta de segurança inválida.");
-      const h=doc.createElement("h4");h.textContent="Plano: "+d.total+" comprovantes, "+d.items.filter(x=>x.state==="legacy_verified").length+" cópias existentes reconhecidas.";
+      planOffset=d.offset||0;
+      const existing=d.summary?.legacy_verified??d.items.filter(x=>x.state==="legacy_verified").length;
+      const h=doc.createElement("h4");h.textContent="Plano: "+d.total+" comprovantes, "+existing+" cópias existentes reconhecidas.";
       const note=doc.createElement("p");note.textContent="O envio manual copia o original do Supabase para o destino mostrado e verifica o conteúdo no Drive.";
       const list=doc.createElement("ul");
       for(const item of d.items){
         const li=doc.createElement("li"),b=doc.createElement("strong");
-        const status=item.completed?"Arquivamento verificado":item.approved_at?"Aprovação registrada":labels[item.state];
+        const validApproval=Date.parse(item.approved_at)+86400000>Date.now();
+        const status=item.completed?"Arquivamento verificado":validApproval?"Aprovação registrada":item.approved_at?"Aprovação vencida":item.reviewable?"Aguardando conferência":labels[item.state];
         b.textContent=item.codigo_documental+" — "+item.competence.slice(0,7)+" — "+status;li.append(b);
         if(item.state!=="legacy_verified"){
           const path=doc.createElement("div");path.textContent=item.target_path;li.append(path);
           if(item.reviewable===true&&!item.completed){
             const review=doc.createElement("button"),area=doc.createElement("div");review.type="button";review.className="btn secondary";
-            if(item.approved_at && Date.parse(item.approved_at)+86400000>Date.now()){
+            if(validApproval){
               const pilot=doc.createElement("button");pilot.type="button";pilot.className="btn secondary";
               pilot.textContent="Simular piloto "+item.codigo_documental;pilot.onclick=()=>reviewItem(item,area,true);li.append(pilot);
+              if(typeof item.release_review_id==="string"){
+                const release=doc.createElement("button");release.type="button";release.className="btn secondary";
+                release.textContent="Liberar envio • "+item.codigo_documental;release.onclick=()=>releaseCopy(item);li.append(release);
+              }
               if(typeof item.manual_review_id==="string"){
                 const send=doc.createElement("button");send.type="button";send.className="btn primary";
                 send.textContent="Enviar cópia ao Drive • "+item.codigo_documental;send.onclick=()=>sendCopy(item);li.append(send);
@@ -181,7 +202,23 @@ function createDrivePanel(env) {
       }
       const historyHeading=doc.createElement("h4");historyHeading.textContent="Histórico — "+d.events+" registros";
       const history=doc.createElement("ul");for(const event of d.history){const li=doc.createElement("li");const info=event.drive_archive_plan;const dt=new Date(event.event_at);li.textContent=(Number.isNaN(dt.getTime())?"Data indisponível":dt.toLocaleString("pt-BR"))+" — "+(info?.codigo_documental||"Registro")+" — "+labels[event.event];history.append(li);}
-      auditOutput.replaceChildren(h,note,list,historyHeading,history);
+      auditOutput.replaceChildren(h,note,list);
+      if(planOffset>0||planOffset+100<d.total){
+        const nav=doc.createElement("div");nav.className="telegram-actions";
+        for(const [label,offset] of [["Página anterior",planOffset-100],["Próxima página",planOffset+100]]){
+          if(offset<0||offset>=d.total)continue;
+          const b=doc.createElement("button");b.type="button";b.className="btn secondary";b.textContent=label;
+          b.onclick=async()=>{
+            if(!alive()||busy)return;
+            setBusy(true);
+            try{const plan=await call("archive-plan",s,{offset});if(alive())showArchivePlan(plan);}
+            catch{report("Não foi possível carregar a página do plano.");}
+            finally{if(alive())setBusy(false);}
+          };nav.append(b);
+        }
+        auditOutput.append(nav);
+      }
+      auditOutput.append(historyHeading,history);
       if(Array.isArray(d.execution_history)&&d.execution_history.length){
         const names={awaiting_review:"Aguardando conferência",review_prepared:"Conferência preparada",approved:"Aprovação individual",manual_upload_authorized:"Envio manual autorizado",attempt_started:"Tentativa iniciada",attempt_interrupted:"Tentativa interrompida",attempt_failed:"Falha",folder_create_intent:"Criação de pasta solicitada",folder_verified:"Pasta conferida",file_create_intent:"Criação de arquivo solicitada",archived:"Arquivado",already_archived:"Cópia existente preservada"};
         const title=doc.createElement("h4");title.textContent="Conferências e tentativas recentes";

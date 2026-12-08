@@ -233,7 +233,7 @@ Deno.serve(async(req)=>{
    await db("drive_oauth_credentials","on_conflict=user_id","POST",{user_id:s.user_id,refresh_cipher:await seal(t.refresh_token,"refresh:"+s.user_id),root_verified:verified,scope:SCOPE,updated_at:new Date().toISOString()},"resolution=merge-duplicates,return=minimal");
    return plain(req,verified?"Autorização recebida; pasta Matos verificada. Sincronização permanece desativada.":"Autorização recebida; acesso à pasta Matos ainda não confirmado. Será necessário autorizá-la individualmente. Sincronização permanece desativada.");
   }
-  const archiveItem = ["archive-review","archive-approve","archive-simulate","archive-manual","archive-run"].includes(action||"");
+  const archiveItem = ["archive-review","archive-approve","archive-release","archive-simulate","archive-manual","archive-run"].includes(action||"");
   if((!archiveItem && !["start","status","verify","picker","picker-folders","audit-folders","receipt-preview","picker-receipts","receipt-check","archive-plan"].includes(action||""))||!["GET","POST"].includes(req.method))return json(req,{error:"not_found"},404);
   if((action==="status"&&req.method!=="GET")||(action!=="status"&&req.method!=="POST"))return json(req,{error:"method_not_allowed"},405);
   const origin=req.headers.get("Origin");
@@ -260,22 +260,26 @@ Deno.serve(async(req)=>{
   }
   if(action==="archive-plan"){
    if(!origin||!allowedOrigins().includes(origin))return json(req,{error:"origin_not_allowed"},403);
+   const body=await req.text();
+   if(body.length>100)return json(req,{error:"invalid_page"},400);
+   let offset=0;
+   if(body){
+    try{
+     const page=JSON.parse(body);
+     if(!page||typeof page!=="object"||Array.isArray(page))throw Error();
+     offset=Object.hasOwn(page,"offset")?page.offset:0;
+    }catch{return json(req,{error:"invalid_page"},400);}
+    if(!Number.isSafeInteger(offset)||offset<0||offset%100!==0)return json(req,{error:"invalid_page"},400);
+   }
    const result=await db("rpc/drive_prepare_archive","","POST",{});
    if(!result||result.mode!=="archive-plan"||result.sync_enabled!==false)throw new Error("invalid archive plan");
-   const items=await db("drive_archive_plan","active=eq.true&select=queue_id,codigo_documental,competence,state,target_path,prepared_at&order=competence.asc,codigo_documental.asc&limit=100");
+   const items=await db("drive_archive_panel_items","select=*&order=competence.desc,codigo_documental.asc,queue_id.asc&limit=100&offset="+offset);
    const history=await db("drive_archive_events","select=event,event_at,drive_archive_plan(codigo_documental,competence)&order=id.desc&limit=100");
-   if(!Array.isArray(items)||!Array.isArray(history))throw new Error("invalid archive history");
-   const eligible=await db("drive_archive_sources","select=id&limit=100");
-   const operations=await db("drive_archive_operations","select=queue_id,review_id,approved_by,approved_at,result&limit=100");
-   const released=await db("drive_archive_attempt_events","event=eq.manual_upload_authorized&select=queue_id,review_id&order=id.desc&limit=100");
    const entries=await db("drive_archive_attempt_events","select=queue_id,event,event_at,details&order=id.desc&limit=100");
-   const eligibleIds=new Set(eligible.map((s:{id:string})=>s.id));
-   return json(req,{...result,items:items.map((item:{queue_id:string})=>{
-    const op=operations.find((o:{queue_id:string})=>o.queue_id===item.queue_id);
-    const reviewable=eligibleIds.has(item.queue_id)&&!op?.result;
-    const manual=reviewable && op?.approved_by===user && Date.parse(op.approved_at)+86400000>Date.now() &&
-      released.some((r:{queue_id:string,review_id:string})=>r.queue_id===item.queue_id && r.review_id===op.review_id);
-    return {...item,reviewable,approved_at:op?.approved_at||null,completed:!!op?.result,manual_review_id:manual?op.review_id:null};
+   if(!Array.isArray(items)||!Array.isArray(history))throw new Error("invalid archive history");
+   return json(req,{...result,offset,items:items.map(({approved_by,review_id,released,...item})=>{
+    const mine=item.reviewable && approved_by===user && Date.parse(item.approved_at)+86400000>Date.now();
+    return {...item,release_review_id:mine&&!released?review_id:null,manual_review_id:mine&&released?review_id:null};
    }),history,execution_history:entries.map((e:{queue_id:string,event:string,event_at:string,details:any})=>({
     queue_id:e.queue_id,event:e.event,event_at:e.event_at,code:e.details?.code||null
    })),display_limit:100});

@@ -1,7 +1,8 @@
 // Server-only archive core. The caller supplies authenticated adapters and a durable reservation.
 // Never pass browser-supplied destination IDs or credentials to this module.
 const folderMime="application/vnd.google-apps.folder";
-const mimeExt={"application/pdf":"pdf","image/jpeg":"jpg","image/png":"png"};
+const mimeExt={"application/pdf":"pdf","image/jpeg":"jpg","image/png":"png","image/webp":"webp"};
+export const receiptExtension = mime => Object.hasOwn(mimeExt,mime) ? mimeExt[mime] : null;
 const validId=id=>typeof id==="string"&&/^[A-Za-z0-9_-]{10,200}$/.test(id);
 const fail=code=>Object.assign(new Error(code),{code});
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
@@ -11,9 +12,9 @@ function matchFile(f,{id,parent,name,sha,size,key}){
 export async function archiveReceipt(job,io,{enabled=false}={}){
  // Disabled by default: even storage reads and reservation calls are skipped.
  if(enabled!==true)return {status:"disabled"};
- if(job?.status!=="approved"||!job.active||!validId(job.id)||!validId(job.source_object_id)||typeof job.source_version!=="string"||!job.source_version||!validId(job.root_id)||!validId(job.destination_id)||!mimeExt[job.source_mime]||!Number.isSafeInteger(job.size_bytes)||job.size_bytes<1||job.size_bytes>20*1024*1024)throw fail("invalid_job");
+ if(job?.status!=="approved"||!job.active||!validId(job.id)||!validId(job.source_object_id)||typeof job.source_version!=="string"||!job.source_version||!validId(job.root_id)||!validId(job.destination_id)||!receiptExtension(job.source_mime)||!Number.isSafeInteger(job.size_bytes)||job.size_bytes<1||job.size_bytes>20*1024*1024)throw fail("invalid_job");
  const name=job.filename;
- if(typeof name!=="string"||!/^ALUGUEL_[A-Z0-9-]+_\d{4}-(0[1-9]|1[0-2])_\d{2}\.(pdf|jpg|png)$/.test(name)||!name.endsWith("."+mimeExt[job.source_mime]))throw fail("invalid_filename");
+ if(typeof name!=="string"||!/^ALUGUEL_[A-Z0-9-]+_\d{4}-(0[1-9]|1[0-2])_\d{2}\.[a-z]+$/.test(name)||!receiptExtension(job.source_mime)||!name.endsWith("."+receiptExtension(job.source_mime)))throw fail("invalid_filename");
  // The server resolves the destination from stored mapping; every ancestor
  // must be visible under the validated Matos root, with no shortcuts.
  const chain=await io.destinationChain(job);
@@ -92,7 +93,7 @@ export function googleReceiptCreateAdapter(accessToken,fetcher=fetch){
    return checked(await request("https://www.googleapis.com/drive/v3/files?fields="+encodeURIComponent(fields),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,name,mimeType:folderMime,parents:[parent],appProperties:{matosFolderKey:key}})}));
   },
   async createFile({id,parent,name,mime,bytes,key,sha}){
-   if(!validId(id)||!validId(parent)||!mimeExt[mime]||!(bytes instanceof Uint8Array)||!bytes.byteLength||bytes.byteLength>20*1024*1024||!(/^[a-f0-9]{64}$/).test(key)||!(/^[a-f0-9]{64}$/).test(sha))throw fail("invalid_upload");
+   if(!validId(id)||!validId(parent)||!receiptExtension(mime)||!(bytes instanceof Uint8Array)||!bytes.byteLength||bytes.byteLength>20*1024*1024||!(/^[a-f0-9]{64}$/).test(key)||!(/^[a-f0-9]{64}$/).test(sha))throw fail("invalid_upload");
    const boundary="matos_"+crypto.randomUUID().replace(/-/g,"");
    const meta={id,name,mimeType:mime,parents:[parent],appProperties:{matosReceiptKey:key,matosSha256:sha}};
    const body=new Blob(["--"+boundary+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+JSON.stringify(meta)+"\r\n--"+boundary+"\r\nContent-Type: "+mime+"\r\n\r\n",bytes,"\r\n--"+boundary+"--\r\n"]);

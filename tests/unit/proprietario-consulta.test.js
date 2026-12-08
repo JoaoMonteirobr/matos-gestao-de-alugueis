@@ -72,7 +72,7 @@ describe('proprietário · consulta geral com telefone e senha', () => {
   it('publica os scripts atualizados sem invalidar testes prévios', () => {
     expect(index).toContain('/app1.js?v=20261204-2');
     expect(index).toContain('/app3.js?v=20261206-1');
-    expect(index).toContain('/simple-ui.js?v=33');
+    expect(index).toContain('/simple-ui.js?v=34');
     expect(index).toContain('/contact-security.js?v=3');
     expect(index).toContain('/gastos.js?v=3');
   });
