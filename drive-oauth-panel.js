@@ -287,7 +287,7 @@ function createDrivePanel(env) {
   function matchesRoot(selected,expected){return Array.isArray(selected)&&selected.length===1&&selected[0]?.id===expected&&selected[0]?.mimeType==="application/vnd.google-apps.folder";}
   function validFolderIds(ids,rootId){return Array.isArray(ids)&&ids.length>0&&ids.length<=300&&new Set(ids).size===ids.length&&ids.every(x=>typeof x==="string"&&/^[A-Za-z0-9_-]{10,200}$/.test(x)&&x!==rootId);}
   function matchesFolders(selected,allowed){return Array.isArray(selected)&&selected.length>0&&selected.length<=allowed.length&&new Set(selected.map(x=>x?.id)).size===selected.length&&selected.every(x=>allowed.includes(x?.id)&&x?.mimeType==="application/vnd.google-apps.folder");}
-  function matchesReceiptSelection(selected,folders,files){return Array.isArray(selected)&&selected.length>0&&selected.length<=folders.length+files.length&&new Set(selected.map(x=>x?.id)).size===selected.length&&selected.every(x=>folders.includes(x?.id)?x?.mimeType==="application/vnd.google-apps.folder":files.includes(x?.id)&&["application/pdf","image/jpeg","image/png"].includes(x?.mimeType));}
+  function matchesReceiptSelection(selected,folders,files){return Array.isArray(selected)&&selected.length>0&&selected.length<=folders.length+files.length&&new Set(selected.map(x=>x?.id)).size===selected.length&&selected.every(x=>folders.includes(x?.id)?x?.mimeType==="application/vnd.google-apps.folder":files.includes(x?.id)&&["application/pdf","image/jpeg","image/png","image/webp"].includes(x?.mimeType));}
   return Object.freeze({mount,safeAuthorization,call,validPickerConfig,matchesRoot,validFolderIds,matchesFolders,matchesReceiptSelection});
 }
 // Google API loader is added only after the superadministrator requests the Picker.
@@ -319,7 +319,7 @@ async function openPicker(config,active,batch=false,receipts=false){
   try{
    const view=new g.DocsView(receipts?g.ViewId.DOCS:g.ViewId.FOLDERS)
     .setIncludeFolders(true).setSelectFolderEnabled(true)
-    .setMimeTypes(receipts?"application/vnd.google-apps.folder,application/pdf,image/jpeg,image/png":"application/vnd.google-apps.folder").setMode(g.DocsViewMode.LIST)
+    .setMimeTypes(receipts?"application/vnd.google-apps.folder,application/pdf,image/jpeg,image/png,image/webp":"application/vnd.google-apps.folder").setMode(g.DocsViewMode.LIST)
     .setFileIds(receipts?[...config.folder_ids,...config.file_ids].join(","):batch?config.folder_ids.join(","):config.root_id);
    const builder=new g.PickerBuilder().addView(view).setAppId(config.app_id);
    if(batch)builder.enableFeature(g.Feature.MULTISELECT_ENABLED);

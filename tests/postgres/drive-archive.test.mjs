@@ -13,7 +13,14 @@ test('PostgreSQL: aprovação, disputa entre sessões, queda e retomada sem dupl
   t.after(async()=>{for(const connection of connections)connection.release();await pool.end();});
   await pool.query(await readFile(new URL('./archive-fixture.sql',import.meta.url),'utf8'));
   await pool.query(await readFile(new URL('../../supabase/migrations/20261207012646_drive_archive_execution.sql',import.meta.url),'utf8'));
-  await pool.query(await readFile(new URL('../../supabase/migrations/20261208040200_drive_receipt_intake_release.sql',import.meta.url),'utf8'));
+  await pool.query(await readFile(new URL('../../supabase/migrations/20261208040728_drive_receipt_intake_release.sql',import.meta.url),'utf8'));
+  await pool.query(await readFile(new URL('../../supabase/migrations/20261208041302_drive_archive_consume_pending_batch.sql',import.meta.url),'utf8'));
+  // Even a large backlog consumes at most one batch per plan request.
+  await pool.query('insert into drive_receipt_changes select gen_random_uuid() from generate_series(1,500)');
+  await pool.query('select drive_prepare_archive()');
+  assert.equal((await pool.query('select charge_id from drive_receipt_changes')).rowCount,1);
+  await pool.query('select drive_prepare_archive()');
+  assert.equal((await pool.query('select charge_id from drive_receipt_changes')).rowCount,0);
   const db=await pool.connect(),other=await pool.connect();
   connections.push(db,other);
   const runQuery=(client,queue,action,data={})=>client.query('select public.drive_archive_transition($1,$2,$3) as value',[queue,action,data]).then(r=>r.rows[0].value);

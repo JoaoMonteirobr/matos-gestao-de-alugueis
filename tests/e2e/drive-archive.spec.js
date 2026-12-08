@@ -17,7 +17,7 @@ test('painel Drive separa aprovação, simulação e envio manual liberado',asyn
       'archive-plan':{mode:'archive-plan',total:2,events:0,items:[item,{...item,queue_id:'legacy',codigo_documental:'OLD-01',state:'legacy_verified',reviewable:false}],history:[]},
       'archive-review':{mode:'archive-review',queue_id:id,review_id:id,steps:steps.map((name,i)=>({name,existing:i<2})),target_path:target,sha256:'a'.repeat(64),size_bytes:3},
       'archive-approve':{approved:true},
-      'archive-release':{released:true},
+      'archive-release':{mode:'archive-release',queue_id:id,review_id:id,released:true},
       'archive-manual':{mode:'archive-manual',queue_id:id,review_id:id,status:'archived',sha256:'a'.repeat(64)},
       'archive-simulate':{mode:'archive-simulation',queue_id:id,review_id:id,checked_at:new Date().toISOString(),steps:steps.map((name,i)=>({name,existing:i<2})),target_path:target,sha256:'a'.repeat(64),size_bytes:3}
     };
