@@ -31,6 +31,10 @@ A ação `archive-release` registra `manual_upload_authorized` no servidor. Ela 
 
 A rota `archive-manual` exige confirmação, aprovação vigente e liberação da mesma revisão. O executor usa o bloqueio transacional e os IDs reservados para a origem e o destino. Após criar a cópia, confere o ID, o pai, o nome, o tamanho e o SHA-256 retornados pelo Google. Um novo pedido para uma operação concluída devolve o resultado registrado. Quando a resposta se perde durante uma tentativa, consulte o histórico e retome a mesma revisão com as reservas existentes.
 
+## Quando a conferência pede para reconectar
+
+Se o painel mostrar **Reconecte a conta Google**, clique em **Conectar conta Google** e depois em **Abrir autorização do Google**. Use a conta responsável pela pasta Matos. Ao voltar, clique em **Validar pasta Matos**, abra o plano e repita **Conferir** no mesmo comprovante. A mensagem aparece quando o Google recusa a renovação do acesso ou quando o usuário ainda não vinculou uma conta. Uma falha temporária do serviço, um anexo alterado e uma possível duplicidade têm orientações próprias.
+
 ## Validação reproduzível
 
 Execute `npm ci`, `npm run quality`, `npm run test:security` e `npm run test:e2e`. O teste Playwright da aprovação usa uma origem interceptada, dados fictícios e os perfis de viewport desktop e mobile.

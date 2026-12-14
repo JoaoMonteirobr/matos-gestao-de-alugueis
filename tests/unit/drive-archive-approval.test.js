@@ -1,11 +1,29 @@
 // @vitest-environment node
 import {afterEach,describe,it,expect,vi} from 'vitest';
 import {archiveAction} from '../../supabase/functions/drive-oauth/archive.ts';
+import {rejectGoogleToken,reviewErrorCode} from '../../supabase/functions/drive-oauth/errors.ts';
 import {runPersistentArchive,prepareArchiveReview} from '../../supabase/functions/_shared/drive-archive-persistence.mjs';
 
 const id='11111111-1111-4111-a111-111111111111';
 const actor='22222222-2222-4222-a222-222222222222';
 const deps=()=>({db:vi.fn(),storage:vi.fn(),access:vi.fn(),root:'root_folder_00001'});
+
+describe('Falhas públicas da conferência',()=>{
+  it('reconhece a revogação do acesso somente durante a renovação',async()=>{
+    const bad=()=>Response.json({error:'invalid_grant',error_description:'conteúdo privado'},{status:400});
+    await expect(rejectGoogleToken(bad(),'refresh_token')).rejects.toThrow('drive_reconnect_required');
+    await expect(rejectGoogleToken(bad(),'authorization_code')).rejects.toThrow('google_authorization_unavailable');
+    await expect(rejectGoogleToken(Response.json({error:'invalid_client'},{status:401}),'refresh_token')).rejects.toThrow('google_authorization_unavailable');
+    await expect(rejectGoogleToken(new Response('indisponível',{status:503}),'refresh_token')).rejects.toThrow('google_authorization_unavailable');
+  });
+  it('só devolve códigos conhecidos, sem propagar mensagens de serviços externos',()=>{
+    for(const code of ['drive_reconnect_required','source_changed','duplicate_review_required']){
+      expect(reviewErrorCode(Error(code))).toBe(code);
+    }
+    expect(reviewErrorCode(Error('conteúdo privado'))).toBe('archive_review_required');
+    expect(reviewErrorCode({message:'drive_reconnect_required'})).toBe('archive_review_required');
+  });
+});
 
 describe('Simulação individual em modo de leitura',()=>{
   const root='root_folder_00001', financial='drive_finance_001';

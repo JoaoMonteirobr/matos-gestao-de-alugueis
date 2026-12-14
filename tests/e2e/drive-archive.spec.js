@@ -10,6 +10,9 @@ test('painel Drive separa aprovação, simulação e envio manual liberado',asyn
     const action=new URL(route.request().url()).pathname.split('/').at(-1);
     if(action==='fixture')return route.fulfill({contentType:'text/html',body:'<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><main class="main"><div id="content"></div></main></html>'});
     actions.push(action);
+    if(action==='archive-review'&&actions.filter(a=>a===action).length===1){
+      return route.fulfill({status:409,json:{error:'drive_reconnect_required',sync_enabled:false}});
+    }
     const item={queue_id:id,competence:'2026-08-01',codigo_documental:'TEST-01',target_path:target,state:'blocked_missing_month',
       reviewable:!completed,completed,release_review_id:approved&&!released&&!completed?id:null,manual_review_id:released&&!completed?id:null,approved_at:approved?new Date().toISOString():null};
     const responses={
@@ -46,6 +49,9 @@ test('painel Drive separa aprovação, simulação e envio manual liberado',asyn
   await page.getByRole('button',{name:'Plano e histórico de arquivamento'}).click();
   await expect(page.getByRole('button',{name:'Conferir OLD-01'})).toHaveCount(0);
   await page.getByRole('button',{name:'Conferir TEST-01'}).click();
+  await expect(page.getByRole('status')).toContainText('Reconecte a conta Google');
+  await expect(page.getByRole('button',{name:'Aprovar este comprovante'})).toHaveCount(0);
+  await page.getByRole('button',{name:'Conferir TEST-01'}).click();
   const submit=page.getByRole('button',{name:'Aprovar este comprovante'});
   await expect(submit).toBeDisabled();
   await expect(page.getByText('08. Agosto — Conferir ausência no Drive')).toBeVisible();
@@ -68,5 +74,5 @@ test('painel Drive separa aprovação, simulação e envio manual liberado',asyn
   await manual.click();
   await expect(page.getByRole('status')).toContainText('Cópia de TEST-01 verificada no Drive');
   await expect(manual).toHaveCount(0);
-  expect(actions).toEqual(['status','archive-plan','archive-review','archive-approve','archive-plan','archive-simulate','archive-release','archive-plan','archive-manual','archive-plan']);
+  expect(actions).toEqual(['status','archive-plan','archive-review','archive-review','archive-approve','archive-plan','archive-simulate','archive-release','archive-plan','archive-manual','archive-plan']);
 });

@@ -87,6 +87,13 @@ describe('Google Drive: segurança do painel de homologação', () => {
     await expect(api.call('start', snapshot)).rejects.toThrow();
     expect(context.fetch).not.toHaveBeenCalled();
   });
+  it('omite o conteúdo de erros externos e recusa diagnósticos fora do modo seguro',async()=>{
+    const {api,context}=setup();
+    for(const failure of [{error:'conteúdo privado',sync_enabled:false},{error:'drive_reconnect_required',sync_enabled:true}]){
+      context.fetch.mockResolvedValueOnce({ok:false,status:409,json:async()=>failure});
+      await expect(api.call('archive-review',snapshot,{})).rejects.toThrow('Não foi possível consultar a integração.');
+    }
+  });
   it('rejeita resposta que habilite a sincronização', async () => {
     const { context, api } = setup();
     context.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ sync_enabled: true }) });

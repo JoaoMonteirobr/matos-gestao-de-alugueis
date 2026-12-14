@@ -1,5 +1,6 @@
 // OAuth and individually released manual copies. Background sync remains disabled.
 import { archiveAction } from './archive.ts';
+import { rejectGoogleToken, reviewErrorCode } from './errors.ts';
 const SCOPE = "https://www.googleapis.com/auth/drive.file";
 const GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const env = (name: string) => Deno.env.get(name) || "";
@@ -77,7 +78,7 @@ async function db(table:string,query:string,method="GET",body?:unknown,prefer?:s
 }
 async function token(form:Record<string,string>) {
  const r=await net(GOOGLE_TOKEN,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({...form,client_id:client,client_secret:secret})});
- if(!r.ok) throw new Error("Google authorization rejected");
+ if(!r.ok) return rejectGoogleToken(r,form.grant_type);
  const t=await r.json();
  if(typeof t.access_token!=="string" || (t.scope && t.scope.trim()!==SCOPE)) throw new Error("unexpected token scope");
  return t;
@@ -249,6 +250,7 @@ Deno.serve(async(req)=>{
      db,root,
      access:async()=>{
       const rows=await db("drive_oauth_credentials",new URLSearchParams({user_id:"eq."+user,select:"refresh_cipher,root_verified"}).toString());
+      if(!rows.length)throw Error("drive_reconnect_required");
       if(rows.length!==1 || !rows[0].root_verified)throw Error("root_not_verified");
       const t=await token({refresh_token:await unseal(rows[0].refresh_cipher,"refresh:"+user),grant_type:"refresh_token"});
       return t.access_token;
@@ -256,7 +258,11 @@ Deno.serve(async(req)=>{
      storage:path=>net(base+"/storage/v1/object/authenticated/comprovantes/"+path,{headers:{apikey:service,Authorization:"Bearer "+service}})
     });
     return json(req,result);
-   }catch{return json(req,{error:"archive_review_required",sync_enabled:false},409);}
+   }catch(error){
+    const code=reviewErrorCode(error);
+    if(action==="archive-review")console.warn("drive archive-review: "+code);
+    return json(req,{error:code,sync_enabled:false},409);
+   }
   }
   if(action==="archive-plan"){
    if(!origin||!allowedOrigins().includes(origin))return json(req,{error:"origin_not_allowed"},403);
@@ -333,7 +339,11 @@ Deno.serve(async(req)=>{
   const verified=await rootAllowed(t.access_token);
   await db("drive_oauth_credentials",new URLSearchParams({user_id:"eq."+user,updated_at:"eq."+row.updated_at}).toString(),"PATCH",{root_verified:verified,updated_at:new Date().toISOString()},"return=minimal");
   return json(req,{authorized:true,root_verified:verified,sync_enabled:false});
- }catch{
+ }catch(error){
+  if(action!=="callback" && error instanceof Error &&
+     (error.message==="drive_reconnect_required" || error.message==="google_authorization_unavailable")){
+   return json(req,{error:error.message,sync_enabled:false},409);
+  }
   // Never log authorization codes, tokens, headers or upstream payloads.
   return action==="callback"?plain(req,"Não foi possível concluir a autorização. Inicie novamente pelo painel autorizado.",400):json(req,{error:"operation_failed"},502);
  }

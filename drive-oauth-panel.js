@@ -22,6 +22,20 @@ function createDrivePanel(env) {
       return u.href;
     }catch{return null;}
   }
+  const driveErrors={
+    drive_reconnect_required:"Reconecte a conta Google. Clique em Conectar conta Google, conclua a autorização e repita a conferência.",
+    google_authorization_unavailable:"O serviço de autorização do Google está indisponível ou recusou a configuração. Tente novamente e, se persistir, contate o suporte.",
+    root_not_verified:"Selecione ou valide a pasta Matos antes de conferir o comprovante.",
+    source_unavailable:"O original não pôde ser lido no Supabase. Confira o anexo na cobrança.",
+    source_changed:"O original mudou desde a conferência. Atualize o plano e confira o anexo novamente.",
+    source_ineligible:"A cobrança ou o anexo mudou. Atualize o plano antes de continuar.",
+    folder_review_required:"A pasta esperada não aparece com o identificador previsto ou há pastas de mesmo nome. Confira a pasta de destino no Drive.",
+    folder_not_verified:"A hierarquia ou o acesso à pasta de destino não pôde ser validado. Confira a pasta na conta Google conectada.",
+    duplicate_review_required:"Já existe um arquivo com o mesmo nome ou conteúdo no destino. Confira a cópia existente no Drive."
+  };
+  function driveErrorText(error){
+    return error && Object.hasOwn(driveErrors,error.code)?driveErrors[error.code]:null;
+  }
   async function call(action,s,body){
     if(!Object.hasOwn(actions,action)||!same(s))throw new Error("Acesso não autorizado.");
     const response=await env.fetch(env.base()+"/functions/v1/drive-oauth/"+action,{
@@ -30,6 +44,13 @@ function createDrivePanel(env) {
     });
     if(!same(s))throw new Error("Sessão alterada.");
     if(response.status===503&&(action==="picker"||action==="picker-folders"||action==="picker-receipts"))throw new Error("Google Picker ainda não configurado.");
+    if(response.status===409){
+      const failure=await response.json().catch(()=>null);
+      if(!same(s))throw new Error("Sessão alterada.");
+      if(failure?.sync_enabled===false && typeof failure.error==="string" && Object.hasOwn(driveErrors,failure.error)){
+        throw Object.assign(new Error(driveErrors[failure.error]),{code:failure.error});
+      }
+    }
     if(!response.ok)throw new Error(response.status===403?"Acesso não autorizado ou origem não liberada.":response.status===503?"Configuração OAuth indisponível.":"Não foi possível consultar a integração.");
     const data=await response.json();
     if(!same(s)||!data||data.sync_enabled!==false)throw new Error("Resposta de segurança inválida.");
@@ -56,7 +77,7 @@ function createDrivePanel(env) {
     function report(msg){if(alive())state.textContent=msg;}
     function showStatus(d){
       if(typeof d.authorized!=="boolean"||typeof d.root_verified!=="boolean"||(!d.authorized&&d.root_verified))throw new Error("Resposta de segurança inválida.");
-      report((d.authorized?"Conta autorizada. ":"Conta ainda não autorizada. ")+(d.root_verified?"Pasta Matos verificada. ":"Pasta Matos não validada. ")+(d.picker_configured===false?"Google Picker aguarda configuração. ":"")+"Sincronização desativada.");
+      report((d.authorized?"Conexão Google registrada. ":"Conta ainda não autorizada. ")+(d.root_verified?(d.updated_at?"Pasta Matos verificada na última validação. ":"Pasta Matos verificada. "):"Pasta Matos não validada. ")+(d.picker_configured===false?"Google Picker aguarda configuração. ":"")+"Sincronização desativada.");
     }
     link.addEventListener("click",e=>{
       if(!alive()||Date.now()>=expiry||!safeAuthorization(link.getAttribute("href"))){e.preventDefault();clearLink();report("Gere uma nova autorização.");}
@@ -136,7 +157,7 @@ function createDrivePanel(env) {
         };
         area.replaceChildren(title,origin,steps,label,doc.createElement("br"),approve);
         report("Confira as pastas e o comprovante antes de aprovar.");
-      }catch{report("A conferência não pôde ser concluída. Verifique a origem, as permissões e possíveis duplicidades.");}
+      }catch(error){report(driveErrorText(error)||"A conferência não pôde ser concluída. Atualize o plano e tente novamente.");}
       finally{if(alive())setBusy(false);}
     }
     let planOffset=0;
@@ -163,7 +184,7 @@ function createDrivePanel(env) {
           !["archived","already_archived"].includes(result.status)||!/^[a-f0-9]{64}$/.test(result.sha256))throw Error();
         const plan=await currentPlan();
         if(alive()){showArchivePlan(plan);report("Cópia de "+item.codigo_documental+" verificada no Drive. SHA-256 "+result.sha256);}
-      }catch{report("Consulte o plano e o histórico para verificar a situação do envio de "+item.codigo_documental+".");}
+      }catch(error){report(driveErrorText(error)||"Consulte o plano e o histórico para verificar a situação do envio de "+item.codigo_documental+".");}
       finally{if(alive())setBusy(false);}
     }
     function showArchivePlan(d){
@@ -277,7 +298,7 @@ function createDrivePanel(env) {
             showStatus(await call("verify",s));
           }
         }else{showStatus(d);}
-      }catch(e){if(alive())report(["Acesso não autorizado ou origem não liberada.","Configuração OAuth indisponível.","Resposta de segurança inválida.","Somente a pasta Matos pode ser selecionada.","Selecione apenas as pastas autorizadas da Matos.","Google Picker ainda não configurado.","Não foi possível carregar o Google Picker."].includes(e.message)?e.message:"Não foi possível consultar a integração. Verifique a conexão e tente novamente.");}
+      }catch(e){if(alive()&&driveErrorText(e))report(driveErrorText(e));else if(alive())report(["Acesso não autorizado ou origem não liberada.","Configuração OAuth indisponível.","Resposta de segurança inválida.","Somente a pasta Matos pode ser selecionada.","Selecione apenas as pastas autorizadas da Matos.","Google Picker ainda não configurado.","Não foi possível carregar o Google Picker."].includes(e.message)?e.message:"Não foi possível consultar a integração. Verifique a conexão e tente novamente.");}
       finally{if(alive())setBusy(false);else clearLink();}
     }
     refresh.onclick=()=>run("status");start.onclick=()=>run("start");verify.onclick=()=>run("verify");select.onclick=()=>run("picker");audit.onclick=()=>run("audit-folders");authorize.onclick=()=>run("picker-folders");simulate.onclick=()=>run("receipt-preview");authorizeReceipts.onclick=()=>run("picker-receipts");checkReceipts.onclick=()=>run("receipt-check");archivePlan.onclick=()=>run("archive-plan");
