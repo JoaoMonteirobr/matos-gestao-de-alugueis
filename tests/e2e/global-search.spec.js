@@ -371,12 +371,15 @@ test('novo imóvel aceita proprietário cadastrado', async ({ page }) => {
   expect(requests.find((item) => item.method === 'POST').payload.proprietario_id).toBe(OWNER_ID);
 });
 
-test('perfil de consulta não pode editar imóveis', async ({ page }) => {
-  await openAccount(page, 'proprietario_consulta');
+test('perfil de consulta não pode abrir Cadastros nem editar imóveis', async ({ page }) => {
+  const requests = await openAccount(page, 'proprietario_consulta');
+  await expect(page.locator('.side [data-page="Cadastros"]')).toHaveCount(0);
   await page.evaluate(() => window.goQuick('Cadastros'));
-  await expect(page.locator('.property-address-group')).toBeVisible();
+  await expect(page.locator('.pagehead h1')).toHaveText('Dashboard');
+  await expect(page.locator('.property-address-group')).toHaveCount(0);
   await expect(page.locator('[data-property-edit]')).toHaveCount(0);
   await expect(page.locator('#newProperty')).toHaveCount(0);
+  expect(requests.filter(item => item.method === 'POST' || item.method === 'PATCH')).toHaveLength(0);
 });
 
 

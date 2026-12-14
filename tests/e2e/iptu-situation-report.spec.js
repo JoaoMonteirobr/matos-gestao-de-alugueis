@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 test('IPTU: emite PDF de saldos pendentes sem alterar dados de produção', async ({ page }) => {
   // O PR ainda não está na produção. O teste funcional completo usa o build local
   // com Supabase simulado; a suíte original testa separadamente o site público.
-  test.skip(Boolean(process.env.PLAYWRIGHT_BASE_URL), 'Emissão é testada no build local com API simulada.');
+  test.skip(!['localhost','127.0.0.1','[::1]'].includes(new URL(test.info().project.use.baseURL).hostname)||process.env.MATOS_E2E_EXTERNAL==='1', 'Emissão é testada no build local com API simulada.');
   const uid = '00000000-0000-4000-8000-000000000001';
   await page.addInitScript((id) => {
     localStorage.setItem('matos_session', JSON.stringify({
@@ -19,6 +19,7 @@ test('IPTU: emite PDF de saldos pendentes sem alterar dados de produção', asyn
       headers: { 'access-control-allow-origin': '*' },
       body: JSON.stringify(value),
     });
+    if (url.pathname === '/rest/v1/rpc/matos_is_superadmin') return respond(true);
     if (url.pathname === '/auth/v1/user') return respond({ id: uid, email: 'teste@example.invalid' });
     if (url.pathname === '/rest/v1/perfis') return respond([{ user_id: uid, nome: 'Teste de qualidade', role: 'admin' }]);
     if (url.pathname === '/rest/v1/imoveis') return respond([
@@ -34,7 +35,7 @@ test('IPTU: emite PDF de saldos pendentes sem alterar dados de produção', asyn
     return respond([]);
   });
   await page.goto('/');
-  await expect(page.locator('#content')).toBeVisible();
+  await expect(page.locator('#notify_bell')).toBeVisible();
   await page.evaluate(() => window.goQuick('IPTU'));
   await expect(page.locator('#isr-panel')).toBeVisible();
   await expect(page.locator('#isr-preview')).toContainText('Parcialmente pago');

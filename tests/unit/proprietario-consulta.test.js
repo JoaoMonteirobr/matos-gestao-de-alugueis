@@ -58,7 +58,7 @@ describe('proprietário · consulta geral com telefone e senha', () => {
   });
 
   it('apresenta todas as consultas e PDFs sem botões de escrita', () => {
-    expect(shell).toContain("currentRole==='proprietario_consulta'?consultaMenus");
+    expect(shell).toContain("role==='proprietario_consulta'?consultaMenus");
     expect(ui).toContain("currentRole==='proprietario_consulta'");
     expect(ui).toContain('Somente consulta');
     expect(ui).toContain("currentRole==='admin'?'<button id=\"newProperty\"");
@@ -70,10 +70,10 @@ describe('proprietário · consulta geral com telefone e senha', () => {
   });
 
   it('publica os scripts atualizados sem invalidar testes prévios', () => {
-    expect(index).toContain('/app1.js?v=20261123-2');
-    expect(index).toContain('/app3.js?v=20261122-1');
-    expect(index).toContain('/simple-ui.js?v=26');
-    expect(index).toContain('/contact-security.js?v=2');
-    expect(index).toContain('/gastos.js?v=2');
+    expect(index).toContain('/app1.js?v=20261204-2');
+    expect(index).toContain('/app3.js?v=20261206-1');
+    expect(index).toContain('/simple-ui.js?v=34');
+    expect(index).toContain('/contact-security.js?v=3');
+    expect(index).toContain('/gastos.js?v=3');
   });
 });

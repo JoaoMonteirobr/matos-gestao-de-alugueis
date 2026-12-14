@@ -14,6 +14,7 @@
   "charge-pdf-ui.css",
   "contact-security.js",
   "contract-pdfs.js",
+  "drive-oauth-panel.js",
   "enhancements.js",
   "firebase-config.js",
   "gastos.css",

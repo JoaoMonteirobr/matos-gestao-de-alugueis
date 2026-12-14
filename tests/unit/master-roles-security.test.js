@@ -47,8 +47,9 @@ describe('conta principal e permissões por papel',()=>{
  });
  it('operador mantém imóveis, inquilinos, pagamentos e relatórios, sem configurações',()=>{
   expect(shell).toContain("var operatorMenus=['Dashboard','Cadastros','Inquilinos','Pagamentos','Relatórios','Alertas']");
-  expect(shell).toContain('matosIsSuperAdmin?adminMenus:operatorMenus');
-  expect(shell).toContain("currentRole==='admin'");
+  expect(shell).toContain('superadmin?adminMenus:operatorMenus');
+  expect(shell).toContain('menus=matosMenuForRole(currentRole,matosIsSuperAdmin)');
+    expect(shell).toContain("currentRole==='admin'");
   expect(menus).toContain("if(page==='Configurações'&&matosIsSuperAdmin)");
   expect(menus).toContain("if(!matosIsSuperAdmin||settingsSections.indexOf(section)<0)return");
   expect(access).toContain('if(!matosIsSuperAdmin)');
