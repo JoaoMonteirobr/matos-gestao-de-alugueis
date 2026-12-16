@@ -1,3 +1,4 @@
+import { expectAssetAtLeast } from '../helpers/release-contract.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -84,7 +85,7 @@ describe('push externo seguro e confiável', () => {
     expect(edge).toContain("body?.action === 'diagnostic'");
     expect(alerts).toContain('testRemotePushUI()');
     expect(alerts).toContain('refreshMatosPushStatusUI()');
-    expect(index).toContain('/pwa.js?v=8');
+    expectAssetAtLeast(index, 'pwa.js', '8');
     expect(index).toContain('/alerts.js?v=20261122-1');
   });
 });

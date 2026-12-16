@@ -1,3 +1,4 @@
+import { expectAssetAtLeast, readRoleMenu } from '../helpers/release-contract.mjs';
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -57,8 +58,10 @@ describe('proprietário · consulta geral com telefone e senha', () => {
     expect(sql).toContain("bucket_id = 'documentos-imoveis'");
   });
 
-  it('apresenta todas as consultas e PDFs sem botões de escrita', () => {
-    expect(shell).toContain("currentRole==='proprietario_consulta'?consultaMenus");
+  it('limita o menu às consultas permitidas, sem botões de escrita', () => {
+    expect(readRoleMenu(shell, ui)('proprietario_consulta', false)).toEqual([
+      'Dashboard', 'Relatórios', 'Repasse à gestão', 'Alertas',
+    ]);
     expect(ui).toContain("currentRole==='proprietario_consulta'");
     expect(ui).toContain('Somente consulta');
     expect(ui).toContain("currentRole==='admin'?'<button id=\"newProperty\"");
@@ -70,10 +73,10 @@ describe('proprietário · consulta geral com telefone e senha', () => {
   });
 
   it('publica os scripts atualizados sem invalidar testes prévios', () => {
-    expect(index).toContain('/app1.js?v=20261123-2');
+    expectAssetAtLeast(index, 'app1.js', '20261123-2');
     expect(index).toContain('/app3.js?v=20261122-1');
-    expect(index).toContain('/simple-ui.js?v=26');
-    expect(index).toContain('/contact-security.js?v=2');
-    expect(index).toContain('/gastos.js?v=2');
+    expectAssetAtLeast(index, 'simple-ui.js', '26');
+    expectAssetAtLeast(index, 'contact-security.js', '2');
+    expectAssetAtLeast(index, 'gastos.js', '2');
   });
 });

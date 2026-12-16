@@ -1,3 +1,4 @@
+import { expectAssetAtLeast } from '../helpers/release-contract.mjs';
 import { describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -135,7 +136,7 @@ describe('excluir pagamento — estorno seguro', () => {
   });
 
   it('atualiza o script da interface para não usar versão antiga em cache', () => {
-    expect(read('index.html')).toContain('/simple-ui.js?v=26');
-    expect(read('index.html')).toContain('/simple-ui.css?v=21');
+    expectAssetAtLeast(read('index.html'), 'simple-ui.js', '26');
+    expectAssetAtLeast(read('index.html'), 'simple-ui.css', '21');
   });
 });

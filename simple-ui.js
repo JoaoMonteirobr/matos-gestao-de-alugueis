@@ -62,13 +62,22 @@ function groupedPaymentRows(rows,actions){
  }).join('')
 }
 function paymentRows(rows,actions){
- return rows.map(function(r){var canReverse=actions&&r.charge&&r.charge.id&&(Number(r.charge.valor_pago||0)>0||r.charge.data_pagamento);return '<tr><td><b>'+esc(r.tenant&&r.tenant.nome||'—')+'</b></td><td>'+esc(r.property&&r.property.nome||'—')+'</td><td>'+dateBR(r.due)+'</td><td>'+money(r.expected)+'</td><td>'+money(r.paid)+(r.charge&&r.charge.comprovante_path?' <button type="button" class="pay-clip" data-proof-id="'+esc(r.charge.id)+'" title="Visualizar comprovante" aria-label="Visualizar comprovante de '+esc(r.tenant&&r.tenant.nome||'pagamento')+'">Ver comprovante</button>':'')+'</td><td>'+st(r.status)+'</td>'+(actions?'<td><div class="payment-row-actions"><button type="button" class="row-primary" data-pay="'+esc(r.contract.id)+'">'+(r.status==='pago'?'Editar':'Informar pagamento')+'</button>'+(canReverse?'<button type="button" class="payment-reverse-btn" data-reverse-id="'+esc(r.charge.id)+'" aria-label="Excluir pagamento de '+esc(r.tenant&&r.tenant.nome||'inquilino')+'">Excluir pagamento</button>':'')+'</div></td>':'')+'</tr>'}).join('')
+ return rows.map(function(r){
+  var charge=r.charge||{},hasProof=Boolean(charge.comprovante_path);
+  var canReverse=actions&&charge.id&&(Number(charge.valor_pago||0)>0||charge.data_pagamento);
+  var extras=Number(charge.outros_encargos||0);
+  var amount=money(r.paid);
+  if(r.paid>0)amount+='<div class="muted payment-date-note">Data do pagamento: '+(charge.data_pagamento?dateBR(charge.data_pagamento):'não informada')+'</div>';
+  if(hasProof)amount+=' <button type="button" class="pay-clip" data-proof-id="'+esc(charge.id)+'" title="Visualizar comprovante" aria-label="Visualizar comprovante de '+esc(r.tenant&&r.tenant.nome||'pagamento')+'">Ver comprovante</button>';
+  else if(r.status==='pago')amount+='<div class="muted payment-proof-note">Sem comprovante anexado</div>';
+  return '<tr><td><b>'+esc(r.tenant&&r.tenant.nome||'—')+'</b></td><td>'+esc(r.property&&r.property.nome||'—')+'</td><td>'+dateBR(r.due)+'</td><td>'+money(r.expected)+(extras?'<div class="muted payment-extra-note">Outros encargos registrados: '+money(extras)+'</div>':'')+'</td><td>'+amount+'</td><td>'+st(r.status)+'</td>'+(actions?'<td><div class="payment-row-actions"><button type="button" class="row-primary" data-pay="'+esc(r.contract.id)+'">'+(r.status==='pago'?'Editar':'Informar pagamento')+'</button>'+(canReverse?'<button type="button" class="payment-reverse-btn" data-reverse-id="'+esc(charge.id)+'" aria-label="Excluir pagamento de '+esc(r.tenant&&r.tenant.nome||'inquilino')+'">Excluir pagamento</button>':'')+'</div></td>':'')+'</tr>'
+ }).join('')
 }
 // Exibe os aluguéis previstos, pagos e pendentes do mês selecionado.
 async function paymentsPage(){
  var k=window._simpleMonth||isoMonth(),rows=await ledgerData(k);window._simpleMonth=k;
  var manual=currentRole==='admin'?'<button id="quickPayment" class="btn primary">⚡ Pagamento rápido</button><button id="manualPayment" class="btn secondary">+ Adicionar pagamento</button>':'';
- E('content').innerHTML='<div class="simple-toolbar"><div><h2>Pagamentos</h2><p>Consulte recebimentos e comprovantes por competência. Apenas o administrador pode registrar pagamentos.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">'+monthPicker('paymentMonth',k)+manual+'</div></div>'+summaryCards(rows)+'<div class="panel simple-panel"><div class="panel-title"><h3>Aluguéis da competência</h3><span class="muted">'+rows.length+' imóveis</span></div><div class="tablewrap"><table class="table"><thead><tr><th>Inquilino</th><th>Imóvel</th><th>Vencimento</th><th>Previsto</th><th>Recebido</th><th>Situação</th>'+(currentRole==='admin'?'<th>Ação</th>':'')+'</tr></thead><tbody>'+(groupedPaymentRows(rows,currentRole==='admin')||'<tr><td colspan="7" class="empty">Nenhum contrato vinculado a esta competência. Use <b>Adicionar pagamento</b> para registrar manualmente.</td></tr>')+'</tbody></table></div></div>';
+ E('content').innerHTML='<div class="simple-toolbar"><div><h2>Pagamentos</h2><p>Selecione o mês de referência do aluguel. A data do pagamento aparece separadamente no recebimento.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">'+monthPicker('paymentMonth',k)+manual+'</div></div>'+summaryCards(rows)+'<div class="panel simple-panel"><div class="panel-title"><h3>Aluguéis da competência</h3><span class="muted">'+rows.length+' imóveis</span></div><div class="tablewrap"><table class="table"><thead><tr><th>Inquilino</th><th>Imóvel</th><th>Vencimento</th><th>Aluguel previsto</th><th>Recebido</th><th>Situação</th>'+(currentRole==='admin'?'<th>Ação</th>':'')+'</tr></thead><tbody>'+(groupedPaymentRows(rows,currentRole==='admin')||'<tr><td colspan="7" class="empty">Nenhum contrato vinculado a esta competência. Use <b>Adicionar pagamento</b> para registrar manualmente.</td></tr>')+'</tbody></table></div></div>';
  E('paymentMonth').onchange=function(){window._simpleMonth=this.value;paymentsPage()};
  if(E('quickPayment'))E('quickPayment').onclick=function(){openQuickPayment(k)};
  if(E('manualPayment'))E('manualPayment').onclick=function(){openManualPayment(k)};
@@ -292,10 +301,11 @@ function groupCount(group){return group.apartamentos.length+group.comerciais.len
 function categoryTitle(cat){return {apartamentos:'Apartamentos',comerciais:'Comerciais',outros:'Outros imóveis'}[cat]}
 async function cadastrosPage(){
  var content=E('content'),admin=currentRole==='admin';
+ var ui=window.MatosPortfolioUI;
+ var enhancements=ui&&typeof ui.loadEnhancements==='function'?ui.loadEnhancements():Promise.resolve(null);
  var data=await Promise.all([dbGet('imoveis'),dbGet('inquilinos'),admin?dbGet('proprietarios').catch(function(){return null}):Promise.resolve([])]);
  if(!content||E('content')!==content||page!=='Cadastros'||!session)return;
  var ims=data[0]||[],inqs=data[1]||[],owners=data[2],groups=groupedByLocation(ims,function(im){return im});
- var ui=window.MatosPortfolioUI;
  var summaryItems=[
   {label:'Imóveis cadastrados',value:ims.length},
   {label:'Ocupados',value:ims.filter(function(x){return x.status==='ocupado'}).length},
@@ -319,20 +329,19 @@ async function cadastrosPage(){
   return '<section class="panel simple-panel property-address-group"><div class="panel-title"><h3>'+esc(group.label)+'</h3><span class="muted">'+groupCount(group)+' unidades</span></div>'+sections+'</section>'
  }).join('');
  E('content').innerHTML='<div class="matos-portfolio matos-portfolio-properties"><div class="simple-toolbar"><div><span class="portfolio-eyebrow">Gestão da carteira</span><h2>Cadastros</h2><p>Imóveis agrupados por endereço, apartamentos e unidades comerciais.</p></div>'+(currentRole==='admin'?'<button id="newProperty" class="btn primary">+ Cadastrar imóvel</button>':'<span class="notice access-readonly">Somente consulta</span>')+'</div>'+summary+filter+(panels||'<div class="panel simple-panel"><div class="empty">Nenhum imóvel cadastrado.</div></div>')+'</div>';
- // A ilha React assume somente os quatro cartões; caso falhe, o HTML legado permanece.
- var react=window.MatosReactPortfolio;
- if(react&&typeof react.mountStats==='function'){
-  react.mountStats(E('content').querySelector('.matos-portfolio-properties .portfolio-stats'),summaryItems,'Resumo de imóveis')
- }
- var filterOptions={root:E('content'),id:'portfolio_properties_filter',rows:'.portfolio-table tbody tr',sections:'.property-subgroup',groups:'.property-address-group',noun:'imóveis'};
- var filterMounted=false;
- if(ui&&react&&typeof react.mountFilter==='function'&&typeof ui.filterRows==='function'){
-  filterMounted=react.mountFilter(E('content').querySelector('.matos-portfolio-properties .portfolio-filterbar'),ims.length,function(query){
-   return ui.filterRows(filterOptions,query)
-  })
- }
- // Filtro legado continua pronto mesmo quando o JavaScript React estiver indisponível.
- if(ui&&!filterMounted)ui.bindFilter(filterOptions);
+ // O HTML e seu filtro funcionam antes de baixar o React e continuam se ele falhar.
+ var view=content.querySelector('.matos-portfolio-properties');
+ var filterOptions={root:content,id:'portfolio_properties_filter',rows:'.portfolio-table tbody tr',sections:'.property-subgroup',groups:'.property-address-group',noun:'imóveis'};
+ if(ui)ui.bindFilter(filterOptions);
+ enhancements.then(function(react){
+  if(!react||!view||!view.isConnected||E('content')!==content||page!=='Cadastros'||!session)return;
+  if(typeof react.mountStats==='function')react.mountStats(view.querySelector('.portfolio-stats'),summaryItems,'Resumo de imóveis');
+  var input=view.querySelector('#portfolio_properties_filter');
+  // Se já houver interação, não substitua o campo nem perca seleção/digitação.
+  if(ui&&input&&input!==document.activeElement&&!input.value&&typeof react.mountFilter==='function'){
+   react.mountFilter(view.querySelector('.portfolio-filterbar'),ims.length,function(query){return ui.filterRows(filterOptions,query)})
+  }
+ });
  if(E('newProperty'))E('newProperty').onclick=function(){openPropertyRegistration(inqs).catch(propertyFormError)};
  if(admin)Array.prototype.forEach.call(content.querySelectorAll('[data-property-edit]'),function(button){
   button.onclick=function(){var row=ims.find(function(im){return im.id===button.dataset.propertyEdit});if(row)openPropertyEdit(row).catch(propertyFormError)}

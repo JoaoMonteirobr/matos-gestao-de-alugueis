@@ -89,7 +89,25 @@
     return true;
   }
 
+  var enhancements;
+  function loadEnhancements() {
+    if (window.MatosReactPortfolio) return Promise.resolve(window.MatosReactPortfolio);
+    if (enhancements) return enhancements;
+    enhancements = new Promise(function (resolve) {
+      var script = document.createElement('script');
+      script.src = '/portfolio-react.js?v=2';
+      script.onload = function () { resolve(window.MatosReactPortfolio || null); };
+      script.onerror = function () { script.remove(); resolve(null); };
+      document.head.appendChild(script);
+    }).then(function (react) {
+      if (!react) enhancements = null;
+      return react;
+    });
+    return enhancements;
+  }
+
   window.MatosPortfolioUI = {
+    loadEnhancements: loadEnhancements,
     statsHTML: statsHTML,
     filterHTML: filterHTML,
     bindFilter: bindFilter,

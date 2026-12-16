@@ -1,3 +1,4 @@
+import { readRoleMenu } from '../helpers/release-contract.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -46,8 +47,11 @@ describe('conta principal e permissões por papel',()=>{
   expect(permissions).toContain('gastos_notas_admin_insert');
  });
  it('operador mantém imóveis, inquilinos, pagamentos e relatórios, sem configurações',()=>{
-  expect(shell).toContain("var operatorMenus=['Dashboard','Cadastros','Inquilinos','Pagamentos','Relatórios','Alertas']");
-  expect(shell).toContain('matosIsSuperAdmin?adminMenus:operatorMenus');
+  const menuFor = readRoleMenu(shell, menus);
+  expect(menuFor('admin', false)).toEqual([
+    'Dashboard', 'Cadastros', 'Inquilinos', 'Pagamentos', 'Relatórios', 'Repasse à gestão', 'Alertas',
+  ]);
+  expect(menuFor('admin', true)).toEqual(expect.arrayContaining(['Acessos', 'Configurações']));
   expect(shell).toContain("currentRole==='admin'");
   expect(menus).toContain("if(page==='Configurações'&&matosIsSuperAdmin)");
   expect(menus).toContain("if(!matosIsSuperAdmin||settingsSections.indexOf(section)<0)return");

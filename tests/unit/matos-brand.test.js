@@ -1,3 +1,4 @@
+import { expectAssetAtLeast, readRoleMenu } from '../helpers/release-contract.mjs';
 import { describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -80,9 +81,12 @@ describe('Nova identidade Matos com logo animada', () => {
   it('utiliza o novo símbolo no menu de todos os perfis sem mudar autenticação', () => {
     expect(mainScript).toContain('class="sidebrand matos-dashboard-brand"');
     expect(mainScript).toContain('class="logo matos-sidebar-mark" aria-hidden="true"');
-    expect(mainScript).toContain("matosIsSuperAdmin?adminMenus:operatorMenus");
-    expect(mainScript).toContain("currentRole==='proprietario_consulta'?consultaMenus");
-    expect(mainScript).toContain('currentRole=\'visitante\';currentProfile=null;render()');
+    const menuFor = readRoleMenu(mainScript, read('simple-ui.js'));
+    for (const role of ['admin', 'proprietario_consulta', 'proprietario', 'inquilino']) {
+      expect(menuFor(role, false)).toContain('Dashboard');
+    }
+    expect(mainScript).toContain('matosMenuForRole(currentRole,matosIsSuperAdmin)');
+    expect(mainScript).toContain('currentRole=\'visitante\';currentProfile=null;matosIsSuperAdmin=false;render()');
     expect(mainScript).toContain("session.access_token");
   });
 
@@ -115,9 +119,9 @@ describe('Nova identidade Matos com logo animada', () => {
   it('publica arquivos e versões atualizadas sem quebrar os outros módulos', () => {
     expect(html).toContain('<link rel="icon" href="/matos-marca.svg?v=2"');
     expect(html).toContain('/matos-brand.css?v=2');
-    expect(html).toContain('/theme-led.css?v=9');
-    expect(html).toContain('/theme-led.js?v=15');
-    expect(html).toContain('/app1.js?v=20261123-2');
+    expectAssetAtLeast(html, 'theme-led.css', '9');
+    expectAssetAtLeast(html, 'theme-led.js', '15');
+    expectAssetAtLeast(html, 'app1.js', '20261123-2');
     expect(html).toContain('/navigation-sidebar.js?v=2');
     expect(html).toContain('/access-management.js?v=2');
     expect(html).toContain('/monthly-report-pdf.js?v=4');

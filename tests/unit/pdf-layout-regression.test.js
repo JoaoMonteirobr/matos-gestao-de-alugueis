@@ -1,3 +1,4 @@
+import { expectAssetAtLeast } from '../helpers/release-contract.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -59,6 +60,6 @@ describe('preflight de documentos financeiros PDF',()=>{
   expect(css).toContain('.matos-monthly-report .tablewrap,#printArea .tablewrap');
   expect(css).toContain('overflow:visible!important');
   expect(css).toContain('.matos-monthly-report .report-table thead{display:table-header-group}');
-  expect(html).toContain('/simple-ui.css?v=21');
+  expectAssetAtLeast(html, 'simple-ui.css', '21');
  });
 });

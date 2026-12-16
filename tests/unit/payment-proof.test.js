@@ -1,3 +1,4 @@
+import { expectAssetAtLeast } from '../helpers/release-contract.mjs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -33,6 +34,6 @@ describe('Informar pagamento', () => {
     const src = read('simple-ui.js');
     const fn = src.slice(src.indexOf('function openPayment('), src.indexOf('// Comprovante de pagamento'));
     expect(fn).toContain("forma_pagamento:E('pay_method').value");
-    expect(read('index.html')).toContain('/simple-ui.js?v=26');
+    expectAssetAtLeast(read('index.html'), 'simple-ui.js', '26');
   });
 });

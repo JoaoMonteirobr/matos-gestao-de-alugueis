@@ -1,5 +1,9 @@
 import { expect, test } from '@playwright/test';
 
+// These tests intercept application requests from the page itself; a registered
+// service worker can serve them without passing through Playwright's page routes.
+test.use({ serviceWorkers: 'block' });
+
 const USER_ID = '00000000-0000-4000-8000-000000000919';
 const OWNER_ID = '00000000-0000-4000-8000-000000000930';
 const DB = {
@@ -25,7 +29,7 @@ const DB = {
     imovel_id: '00000000-0000-4000-8000-000000000921',
     inquilino_id: '00000000-0000-4000-8000-000000000922',
     competencia: '2026-11-01', vencimento: '2026-11-05',
-    aluguel: 3800, valor_pago: 3800, status: 'pago',
+    aluguel: 3800, valor_pago: 3800, outros_encargos: 75, data_pagamento: '2026-11-06', status: 'pago',
   }],
   manutencoes: [{
     id: '00000000-0000-4000-8000-000000000925',
@@ -36,7 +40,7 @@ const DB = {
   }],
 };
 
-async function openAccount(page, role, superadmin = false) {
+async function openAccount(page, role, superadmin = false, onSearchRequest) {
   test.skip(process.env.MATOS_E2E_EXTERNAL === '1', 'O teste usa somente identidades e registros sintéticos.');
   await page.addInitScript((id) => {
     if (sessionStorage.getItem('matos_test_account_seeded')) return;
@@ -51,8 +55,8 @@ async function openAccount(page, role, superadmin = false) {
   let properties = DB.imoveis.map((item) => ({ ...item }));
   await page.route('https://behmmbgbrsesxthsczdl.supabase.co/**', async (route) => {
     const uri = new URL(route.request().url());
-    const respond = (data) => route.fulfill({
-      status: 200,
+    const respond = (data, status = 200) => route.fulfill({
+      status,
       contentType: 'application/json',
       headers: { 'access-control-allow-origin': '*' },
       body: JSON.stringify(data),
@@ -78,7 +82,10 @@ async function openAccount(page, role, superadmin = false) {
       return respond([item]);
     }
     if (Object.hasOwn(DB, entity)) {
-      if (uri.searchParams.has('limit')) requests.push({ entity, auth: route.request().headers().authorization, order: uri.searchParams.get('order') });
+      if (uri.searchParams.has('limit')) {
+        requests.push({ entity, auth: route.request().headers().authorization, order: uri.searchParams.get('order') });
+        if (onSearchRequest && !await onSearchRequest(entity)) return respond({ message: 'Falha simulada' }, 503);
+      }
       const offset = Number(uri.searchParams.get('offset') || 0);
       return respond(offset === 0 ? (entity === 'imoveis' ? properties : DB[entity]) : []);
     }
@@ -115,6 +122,11 @@ test('administrador encontra registros de todas as categorias sem expor token', 
   await page.locator('[data-search-go="Pagamentos"]').click();
   await expect(page.locator('.pagehead h1')).toHaveText('Pagamentos');
   expect(await page.evaluate(() => window._simpleMonth)).toBe('2026-11');
+  const row = page.locator('tbody tr').filter({ hasText: 'José da Silva' });
+  await expect(row).toContainText('Data do pagamento: 06/11/2026');
+  await expect(row).toContainText('Outros encargos registrados:');
+  await expect(row).toContainText('Sem comprovante anexado');
+  await expect(row).toContainText(/pago/i);
 });
 
 test('consulta por endereço, mês e chamado com filtro e teclas', async ({ page }) => {
@@ -258,9 +270,14 @@ test('ilha React renderiza os cartões de imóveis e preserva navegação e filt
 });
 
 test('falha opcional no bundle React preserva cartões HTML e ações', async ({ page }) => {
-  await page.route('**/portfolio-react.js*', async (route) => route.abort());
+  const attempted = Promise.withResolvers();
+  await page.route((url) => url.pathname === '/portfolio-react.js', async (route) => {
+    await route.abort();
+    attempted.resolve();
+  });
   await openAccount(page, 'admin', true);
   await page.evaluate(() => window.goQuick('Cadastros'));
+  await attempted.promise;
   const fallback = page.locator('.matos-portfolio-properties .portfolio-stats');
   await expect(fallback).toBeVisible();
   await expect(fallback.locator('.portfolio-stat')).toHaveCount(4);
@@ -371,12 +388,15 @@ test('novo imóvel aceita proprietário cadastrado', async ({ page }) => {
   expect(requests.find((item) => item.method === 'POST').payload.proprietario_id).toBe(OWNER_ID);
 });
 
-test('perfil de consulta não pode editar imóveis', async ({ page }) => {
-  await openAccount(page, 'proprietario_consulta');
+test('perfil de consulta não pode acessar Cadastros por menu ou atalho', async ({ page }) => {
+  const requests = await openAccount(page, 'proprietario_consulta');
+  await expect(page.locator('.side [data-page="Cadastros"]')).toHaveCount(0);
   await page.evaluate(() => window.goQuick('Cadastros'));
-  await expect(page.locator('.property-address-group')).toBeVisible();
+  await expect(page.locator('.pagehead h1')).not.toHaveText('Cadastros');
+  await expect(page.locator('.property-address-group')).toHaveCount(0);
   await expect(page.locator('[data-property-edit]')).toHaveCount(0);
   await expect(page.locator('#newProperty')).toHaveCount(0);
+  expect(requests.some((request) => ['PATCH', 'POST'].includes(request.method))).toBe(false);
 });
 
 
@@ -455,4 +475,85 @@ test('menu final inclui repasse uma única vez após relatórios para todos os p
     expect(links.indexOf('Repasse à gestão')).toBe(links.indexOf('Relatórios') + 1);
   }
   expect(result.tenant).not.toContain('Repasse à gestão');
+});
+
+
+test('busca mostra resultados antes da categoria mais lenta e mantém o detalhe aberto', async ({ page }) => {
+  const delayed = Promise.withResolvers();
+  await openAccount(page, 'admin', false, async (entity) => {
+    if (entity === 'manutencoes') await delayed.promise;
+    return true;
+  });
+  await launchSearch(page);
+  try {
+    await page.locator('#matos_search_input').fill('jose');
+    await expect(page.locator('.matos-search-result')).toHaveCount(4);
+    await expect(page.locator('.matos-search-count')).toContainText('Ainda buscando');
+    await page.locator('.matos-search-result').filter({ hasText: 'Pagamento' }).click();
+    await expect(page.locator('.matos-search-detail')).toContainText('Ainda carregando vínculos');
+  } finally {
+    delayed.resolve();
+  }
+  await expect(page.locator('.matos-search-detail')).not.toContainText('Ainda carregando vínculos');
+  await expect(page.locator('[data-search-back]')).toBeFocused();
+  await page.locator('[data-search-back]').click();
+  await expect(page.locator('.matos-search-result')).toHaveCount(5);
+});
+
+test('falha de uma categoria não apaga resultados e repete apenas a categoria com erro', async ({ page }) => {
+  let failures = 0;
+  const requests = await openAccount(page, 'admin', false, (entity) => entity !== 'manutencoes' || ++failures > 1);
+  await launchSearch(page);
+  await page.locator('#matos_search_input').fill('jose');
+  await expect(page.locator('.matos-search-result')).toHaveCount(4);
+  await expect(page.locator('.matos-search-count')).toContainText('Não foi possível consultar todas');
+  await page.getByRole('button', { name: 'Tentar novamente' }).click();
+  await expect(page.locator('.matos-search-result')).toHaveCount(5);
+  expect(requests.filter((request) => request.entity === 'manutencoes')).toHaveLength(2);
+  expect(requests.filter((request) => request.entity === 'imoveis')).toHaveLength(1);
+});
+
+test('React só é baixado em Cadastros e não substitui o filtro enquanto o usuário digita', async ({ page }) => {
+  const delayed = Promise.withResolvers();
+  let requested = 0;
+  await page.route((url) => url.pathname === '/portfolio-react.js', async (route) => {
+    requested++;
+    await delayed.promise;
+    await route.continue();
+  });
+  await openAccount(page, 'admin', true);
+  expect(requested).toBe(0);
+  await page.evaluate(() => window.goQuick('Cadastros'));
+  const filter = page.locator('#portfolio_properties_filter');
+  try {
+    await filter.fill('endereço inexistente');
+    await expect(page.locator('#portfolio_properties_filter_empty')).toBeVisible();
+    await expect.poll(() => requested).toBe(1);
+  } finally {
+    delayed.resolve();
+  }
+  await expect(page.locator('[data-react-portfolio="mounted"]')).toBeVisible();
+  await expect(filter).toHaveValue('endereço inexistente');
+  await expect(filter).toBeFocused();
+  await expect(page.locator('#portfolio_properties_filter_empty')).toBeVisible();
+});
+
+
+test('respostas que chegam após o fim da sessão não recolocam dados na tela', async ({ page }) => {
+  const delayed = Promise.withResolvers();
+  await openAccount(page, 'admin', false, async (entity) => {
+    if (entity === 'manutencoes') await delayed.promise;
+    return true;
+  });
+  await launchSearch(page);
+  try {
+    await page.locator('#matos_search_input').fill('jose');
+    await expect(page.locator('.matos-search-result')).toHaveCount(4);
+    await page.evaluate(() => document.getElementById('logout').click());
+    await expect(page.locator('#signin')).toBeVisible();
+  } finally {
+    delayed.resolve();
+  }
+  await expect(page.locator('#matos_global_search')).toHaveCount(0);
+  await expect(page.getByText('José da Silva')).toHaveCount(0);
 });
