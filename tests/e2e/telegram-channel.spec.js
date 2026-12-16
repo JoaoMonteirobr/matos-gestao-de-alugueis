@@ -118,6 +118,7 @@ test('vincula bot, testa mensagem e só ativa por confirmação explícita',asyn
   await expect(page.getByRole('button',{name:'Desativar avisos de login'})).toBeVisible();
   expect(control.stats().loginNotifications).toBe(true);
   await page.getByRole('button',{name:'Desativar avisos de login'}).click();
+  await expect(page.getByRole('button',{name:'Ativar avisos de login'})).toBeVisible();
   expect(control.stats().loginNotifications).toBe(false);
   await page.getByRole('button',{name:'Desativar avisos',exact:true}).click();
   await expect(page.locator('#telegram_badge')).toHaveText('Conectado · desligado');

@@ -1,3 +1,4 @@
+import { expectAssetAtLeast } from '../helpers/release-contract.mjs';
 import { describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -152,6 +153,6 @@ describe('Avatar do administrador — foto privada ou emoji',()=>{
   expect(index).toContain('/avatar-admin.js?v=1');
   expect(index).toContain('/avatar-admin.css?v=1');
   expect(index).toContain('/meu-perfil.js?v=4');
-  expect(index).toContain('/app1.js?v=20261123-2');
+  expectAssetAtLeast(index, 'app1.js', '20261123-2');
  });
 });
