@@ -1,5 +1,9 @@
 import { expect, test } from '@playwright/test';
 
+// These tests intercept application requests from the page itself; a registered
+// service worker can serve them without passing through Playwright's page routes.
+test.use({ serviceWorkers: 'block' });
+
 const USER_ID = '00000000-0000-4000-8000-000000000919';
 const OWNER_ID = '00000000-0000-4000-8000-000000000930';
 const DB = {
@@ -266,9 +270,14 @@ test('ilha React renderiza os cartões de imóveis e preserva navegação e filt
 });
 
 test('falha opcional no bundle React preserva cartões HTML e ações', async ({ page }) => {
-  await page.route('**/portfolio-react.js*', async (route) => route.abort());
+  const attempted = Promise.withResolvers();
+  await page.route((url) => url.pathname === '/portfolio-react.js', async (route) => {
+    await route.abort();
+    attempted.resolve();
+  });
   await openAccount(page, 'admin', true);
   await page.evaluate(() => window.goQuick('Cadastros'));
+  await attempted.promise;
   const fallback = page.locator('.matos-portfolio-properties .portfolio-stats');
   await expect(fallback).toBeVisible();
   await expect(fallback.locator('.portfolio-stat')).toHaveCount(4);
@@ -507,7 +516,7 @@ test('falha de uma categoria não apaga resultados e repete apenas a categoria c
 test('React só é baixado em Cadastros e não substitui o filtro enquanto o usuário digita', async ({ page }) => {
   const delayed = Promise.withResolvers();
   let requested = 0;
-  await page.route('**/portfolio-react.js*', async (route) => {
+  await page.route((url) => url.pathname === '/portfolio-react.js', async (route) => {
     requested++;
     await delayed.promise;
     await route.continue();
@@ -519,7 +528,7 @@ test('React só é baixado em Cadastros e não substitui o filtro enquanto o usu
   try {
     await filter.fill('endereço inexistente');
     await expect(page.locator('#portfolio_properties_filter_empty')).toBeVisible();
-    expect(requested).toBe(1);
+    await expect.poll(() => requested).toBe(1);
   } finally {
     delayed.resolve();
   }
