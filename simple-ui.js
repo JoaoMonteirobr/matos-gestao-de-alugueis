@@ -70,9 +70,11 @@ function paymentRows(rows,actions){
   if(r.paid>0)amount+='<div class="muted payment-date-note">Data do pagamento: '+(charge.data_pagamento?dateBR(charge.data_pagamento):'não informada')+'</div>';
   if(hasProof)amount+=' <button type="button" class="pay-clip" data-proof-id="'+esc(charge.id)+'" title="Visualizar comprovante" aria-label="Visualizar comprovante de '+esc(r.tenant&&r.tenant.nome||'pagamento')+'">Ver comprovante</button>';
   else if(r.status==='pago')amount+='<div class="muted payment-proof-note">Sem comprovante anexado</div>';
-  return '<tr><td><b>'+esc(r.tenant&&r.tenant.nome||'—')+'</b></td><td>'+esc(r.property&&r.property.nome||'—')+'</td><td>'+dateBR(r.due)+'</td><td>'+money(r.expected)+(extras?'<div class="muted payment-extra-note">Outros encargos registrados: '+money(extras)+'</div>':'')+'</td><td>'+amount+'</td><td>'+st(r.status)+'</td>'+(actions?'<td><div class="payment-row-actions"><button type="button" class="row-primary" data-pay="'+esc(r.contract.id)+'">'+(r.status==='pago'?'Editar':'Informar pagamento')+'</button>'+(canReverse?'<button type="button" class="payment-reverse-btn" data-reverse-id="'+esc(charge.id)+'" aria-label="Excluir pagamento de '+esc(r.tenant&&r.tenant.nome||'inquilino')+'">Excluir pagamento</button>':'')+'</div></td>':'')+'</tr>'
+  return '<tr'+searchRow('cobrancas',charge.id)+'><td><b>'+esc(r.tenant&&r.tenant.nome||'—')+'</b></td><td>'+esc(r.property&&r.property.nome||'—')+'</td><td>'+dateBR(r.due)+'</td><td>'+money(r.expected)+(extras?'<div class="muted payment-extra-note">Outros encargos registrados: '+money(extras)+'</div>':'')+'</td><td>'+amount+'</td><td>'+st(r.status)+'</td>'+(actions?'<td><div class="payment-row-actions"><button type="button" class="row-primary" data-pay="'+esc(r.contract.id)+'">'+(r.status==='pago'?'Editar':'Informar pagamento')+'</button>'+(canReverse?'<button type="button" class="payment-reverse-btn" data-reverse-id="'+esc(charge.id)+'" aria-label="Excluir pagamento de '+esc(r.tenant&&r.tenant.nome||'inquilino')+'">Excluir pagamento</button>':'')+'</div></td>':'')+'</tr>'
  }).join('')
 }
+// Identifica apenas linhas que já foram carregadas pela tela e autorizadas pelo servidor.
+function searchRow(kind,id){return id?' data-matos-record-kind="'+esc(kind)+'" data-matos-record-id="'+esc(id)+'"':''}
 // Exibe os aluguéis previstos, pagos e pendentes do mês selecionado.
 async function paymentsPage(){
  var k=window._simpleMonth||isoMonth(),rows=await ledgerData(k);window._simpleMonth=k;
@@ -322,7 +324,7 @@ async function cadastrosPage(){
     var owner=(owners||[]).find(function(x){return x.id===im.proprietario_id});
     var ownerInfo=admin?'<div class="property-owner-label">Proprietário: '+esc(owners===null?'Consulta indisponível':owner?owner.nome:im.proprietario_id?'Vínculo não localizado':'Sem proprietário vinculado')+'</div>':'';
     var actions=admin?'<td class="property-edit-cell"><div class="rowactions"><button type="button" data-property-edit="'+esc(im.id)+'" aria-label="Editar imóvel '+esc(im.nome||'')+'">Editar</button></div></td>':'';
-    return '<tr><td><b>'+esc(im.nome||im.complemento||'Imóvel')+'</b>'+(im.complemento?'<div class="muted">'+esc(im.complemento)+'</div>':'')+ownerInfo+'</td><td>'+money(im.aluguel_base)+'</td><td>'+st(im.status==='vago'?'desocupado':im.status)+'</td><td>'+esc(t&&t.nome||'—')+'</td>'+actions+'</tr>'
+    return '<tr'+searchRow('imoveis',im.id)+'><td><b>'+esc(im.nome||im.complemento||'Imóvel')+'</b>'+(im.complemento?'<div class="muted">'+esc(im.complemento)+'</div>':'')+ownerInfo+'</td><td>'+money(im.aluguel_base)+'</td><td>'+st(im.status==='vago'?'desocupado':im.status)+'</td><td>'+esc(t&&t.nome||'—')+'</td>'+actions+'</tr>'
    }).join('');
    return '<div class="property-subgroup"><h4>'+categoryTitle(cat)+' <span class="muted">('+items.length+')</span></h4><div class="tablewrap"><table class="table portfolio-table"><thead><tr><th>Unidade / imóvel</th><th>Aluguel</th><th>Situação</th><th>Inquilino</th>'+(admin?'<th class="property-edit-cell">Ações</th>':'')+'</tr></thead><tbody>'+rows+'</tbody></table></div></div>'
   }).join('');
@@ -460,7 +462,7 @@ async function contractsPage(){
   var actions=admin?'<td><div class="rowactions contract-row-actions">'+
    '<button type="button" data-contract-edit="'+esc(c.id)+'">Editar</button>'+
    '<button type="button" data-contract-delete="'+esc(c.id)+'">Excluir</button></div></td>':'';
-  return '<tr><td><b>'+esc(im&&im.nome||'—')+'</b></td><td>'+esc(t&&t.nome||'—')+
+  return '<tr'+searchRow('contratos',c.id)+'><td><b>'+esc(im&&im.nome||'—')+'</b></td><td>'+esc(t&&t.nome||'—')+
    '</td><td>'+dateBR(c.data_inicio)+'</td><td>'+dateBR(c.data_fim)+'</td><td>'+money(c.aluguel_atual)+
    '</td><td>'+badge+'</td><td class="contract-doc-cell">'+documentCell+'</td>'+actions+'</tr>'
  }).join('');
@@ -606,8 +608,8 @@ async function simpleDash(){
 // Exibe os chamados de manutenção e solicitações dos inquilinos.
 async function callsPage(){
  var rows=await dbGet('manutencoes');if(!cache.imoveis)await dbGet('imoveis');if(!cache.inquilinos)await dbGet('inquilinos');
- var body=rows.map(function(r){var im=(cache.imoveis||[]).find(function(x){return x.id===r.imovel_id}),ten=(cache.inquilinos||[]).find(function(x){return x.id===r.inquilino_id});return '<tr><td>'+dateBR(r.data_abertura)+'</td><td>'+esc(ten&&ten.nome||'—')+'</td><td>'+esc(im&&im.nome||'—')+'</td><td>'+esc(r.categoria||'—')+'</td><td>'+esc(r.descricao||'—')+'</td><td>'+st(r.status||'aberto')+'</td>'+(currentRole==='admin'?'<td><button class="row-primary" data-call="'+r.id+'">Abrir</button></td>':'')+'</tr>'}).join('');
- E('content').innerHTML='<div class="simple-toolbar"><div><h2>Chamados</h2><p>Solicitações dos inquilinos e acompanhamento da solução.</p></div>'+(currentRole==='inquilino'?'<button id="newcall" class="btn primary">+ Novo chamado</button>':'')+'</div><div class="panel simple-panel"><div class="tablewrap"><table class="table"><thead><tr><th>Abertura</th><th>Inquilino</th><th>Imóvel</th><th>Categoria</th><th>Descrição</th><th>Situação</th>'+(currentRole==='admin'?'<th>Ação</th>':'')+'</tr></thead><tbody>'+(body||'<tr><td colspan="7" class="empty">Nenhum chamado registrado.</td></tr>')+'</tbody></table></div></div>';
+ var body=rows.map(function(r){var im=(cache.imoveis||[]).find(function(x){return x.id===r.imovel_id}),ten=(cache.inquilinos||[]).find(function(x){return x.id===r.inquilino_id});return '<tr'+searchRow('manutencoes',r.id)+'><td>'+dateBR(r.data_abertura)+'</td><td>'+esc(ten&&ten.nome||'—')+'</td><td>'+esc(im&&im.nome||'—')+'</td><td>'+esc(r.categoria||'—')+'</td><td>'+esc(r.descricao||'—')+'</td><td>'+st(r.status||'aberto')+'</td>'+(currentRole==='admin'?'<td><button class="row-primary" data-call="'+r.id+'">Abrir</button></td>':'')+'</tr>'}).join('');
+ E('content').innerHTML='<div class="simple-toolbar"><div><h2 data-matos-search-list="manutencoes">Chamados</h2><p>Solicitações dos inquilinos e acompanhamento da solução.</p></div>'+(currentRole==='inquilino'?'<button id="newcall" class="btn primary">+ Novo chamado</button>':'')+'</div><div class="panel simple-panel"><div class="tablewrap"><table class="table"><thead><tr><th>Abertura</th><th>Inquilino</th><th>Imóvel</th><th>Categoria</th><th>Descrição</th><th>Situação</th>'+(currentRole==='admin'?'<th>Ação</th>':'')+'</tr></thead><tbody>'+(body||'<tr><td colspan="7" class="empty">Nenhum chamado registrado.</td></tr>')+'</tbody></table></div></div>';
  if(E('newcall'))E('newcall').onclick=function(){openForm('Manutenção',null)};
  Array.prototype.forEach.call(document.querySelectorAll('[data-call]'),function(b){b.onclick=function(){var r=rows.find(function(x){return x.id===b.dataset.call});openForm('Manutenção',r)}})
 }
@@ -619,7 +621,7 @@ function reportPaymentRows(list,proofNumbers){
   var charge=r.charge||{},code=charge.id&&proofNumbers[charge.id];
   var proof=code?'<button type="button" class="report-proof-open" data-proof-id="'+esc(charge.id)+'" aria-label="Visualizar comprovante '+esc(code)+' de '+esc(r.tenant&&r.tenant.nome||'pagamento')+'"><span class="proof-number">Nº '+esc(code)+'</span><span>Visualizar</span></button>':'<span class="report-no-proof">Sem anexo</span>';
   var date=charge.data_pagamento?dateBR(charge.data_pagamento):'<span class="muted">Não informada</span>';
-  return '<tr><td><b>'+esc(r.tenant&&r.tenant.nome||'—')+'</b></td><td>'+esc(r.property&&r.property.nome||'—')+'</td><td>'+dateBR(r.due)+'</td><td>'+money(r.expected)+'</td><td>'+money(r.paid)+'</td><td>'+date+'</td><td>'+st(r.status)+'</td><td>'+proof+'</td></tr>'
+  return '<tr'+searchRow('cobrancas',charge.id)+'><td><b>'+esc(r.tenant&&r.tenant.nome||'—')+'</b></td><td>'+esc(r.property&&r.property.nome||'—')+'</td><td>'+dateBR(r.due)+'</td><td>'+money(r.expected)+'</td><td>'+money(r.paid)+'</td><td>'+date+'</td><td>'+st(r.status)+'</td><td>'+proof+'</td></tr>'
  }).join('')
 }
 

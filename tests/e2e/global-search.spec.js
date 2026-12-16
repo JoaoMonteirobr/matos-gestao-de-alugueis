@@ -40,7 +40,7 @@ const DB = {
   }],
 };
 
-async function openAccount(page, role, superadmin = false, onSearchRequest) {
+async function openAccount(page, role, superadmin = false, onSearchRequest, overrides = {}) {
   test.skip(process.env.MATOS_E2E_EXTERNAL === '1', 'O teste usa somente identidades e registros sintéticos.');
   await page.addInitScript((id) => {
     if (sessionStorage.getItem('matos_test_account_seeded')) return;
@@ -52,7 +52,8 @@ async function openAccount(page, role, superadmin = false, onSearchRequest) {
   }, USER_ID);
 
   const requests = [];
-  let properties = DB.imoveis.map((item) => ({ ...item }));
+  const fixtures = { ...DB, ...overrides };
+  let properties = fixtures.imoveis.map((item) => ({ ...item }));
   await page.route('https://behmmbgbrsesxthsczdl.supabase.co/**', async (route) => {
     const uri = new URL(route.request().url());
     const respond = (data, status = 200) => route.fulfill({
@@ -87,7 +88,7 @@ async function openAccount(page, role, superadmin = false, onSearchRequest) {
         if (onSearchRequest && !await onSearchRequest(entity)) return respond({ message: 'Falha simulada' }, 503);
       }
       const offset = Number(uri.searchParams.get('offset') || 0);
-      return respond(offset === 0 ? (entity === 'imoveis' ? properties : DB[entity]) : []);
+      return respond(offset === 0 ? (entity === 'imoveis' ? properties : fixtures[entity]) : []);
     }
     return respond([]);
   });
@@ -556,4 +557,86 @@ test('respostas que chegam após o fim da sessão não recolocam dados na tela',
   }
   await expect(page.locator('#matos_global_search')).toHaveCount(0);
   await expect(page.getByText('José da Silva')).toHaveCount(0);
+});
+
+test('atalhos destacam imóveis, inquilinos, contratos e chamados pelo ID', async ({ page }) => {
+  await openAccount(page, 'admin', true);
+  const records = [
+    { kind: 'imoveis', query: 'galeria matos', section: 'Cadastros', id: DB.imoveis[0].id },
+    { kind: 'inquilinos', query: 'jose da silva', section: 'Inquilinos', id: DB.inquilinos[0].id },
+    { kind: 'contratos', query: 'galeria matos', section: 'Contratos', id: DB.contratos[0].id },
+    { kind: 'manutencoes', query: 'infiltracao', section: 'Chamados', id: DB.manutencoes[0].id },
+  ];
+  for (const { kind, query, section, id } of records) {
+    await launchSearch(page);
+    await page.locator('#matos_search_input').fill(query);
+    await page.locator(`[data-search-type="${kind}"]`).click();
+    await page.locator('.matos-search-result').click();
+    await page.locator(`[data-search-go="${section}"]`).click();
+    const selected = page.locator('tr[data-matos-search-focused="true"]');
+    await expect(selected).toHaveAttribute('data-matos-record-id', id);
+    await expect(selected).toHaveAttribute('data-matos-record-kind', kind);
+    await expect(selected).toBeInViewport({ ratio: 0.3 });
+    await expect(page.locator('#modal')).toHaveCount(0);
+    await selected.getByRole('button', { name: 'Voltar aos resultados' }).click();
+    await expect(page.locator('#matos_search_input')).toHaveValue(query);
+    await expect(page.locator(`[data-search-type="${kind}"]`)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.matos-search-result')).toHaveCount(1);
+    await page.getByRole('button', { name: 'Fechar busca' }).click();
+  }
+});
+
+test('pagamento antecipado destaca apenas a linha certa no mês de referência', async ({ page }) => {
+  const otherPropertyId = '00000000-0000-4000-8000-000000000942';
+  const otherContractId = '00000000-0000-4000-8000-000000000943';
+  const otherPaymentId = '00000000-0000-4000-8000-000000000944';
+  const chosen = { ...DB.cobrancas[0], data_pagamento: '2026-10-29' };
+  const overrides = {
+    imoveis: [...DB.imoveis, { ...DB.imoveis[0], id: otherPropertyId, nome: 'Galeria Matos', complemento: 'Loja B' }],
+    contratos: [...DB.contratos, { ...DB.contratos[0], id: otherContractId, imovel_id: otherPropertyId }],
+    cobrancas: [chosen, { ...chosen, id: otherPaymentId, contrato_id: otherContractId,
+      imovel_id: otherPropertyId, data_pagamento: '2026-10-30' }],
+  };
+  await openAccount(page, 'admin', false, undefined, overrides);
+  await launchSearch(page);
+  await page.locator('#matos_search_input').fill('jose da silva');
+  await page.locator('[data-search-type="cobrancas"]').click();
+  await expect(page.locator('.matos-search-result')).toHaveCount(2);
+  await page.locator(`[data-search-key="cobrancas:${chosen.id}"]`).click();
+  await page.getByRole('button', { name: 'Localizar em Pagamentos' }).click();
+  await expect(page.locator('#paymentMonth')).toHaveValue('2026-11');
+  const selected = page.locator('tr[data-matos-search-focused="true"]');
+  await expect(selected).toHaveCount(1);
+  await expect(selected).toHaveAttribute('data-matos-record-id', chosen.id);
+  await expect(selected).toContainText('29/10/2026');
+  await expect(page.locator(`tr[data-matos-record-id="${otherPaymentId}"]`)).toBeVisible();
+  await expect(page.locator(`tr[data-matos-record-id="${otherPaymentId}"]`)).not.toHaveAttribute('data-matos-search-focused','true');
+});
+
+test('se a lista agrupa o lançamento, não destaca outro pagamento', async ({ page }) => {
+  const secondId = '00000000-0000-4000-8000-000000000954';
+  const overrides = { cobrancas: [DB.cobrancas[0], { ...DB.cobrancas[0], id: secondId }] };
+  await openAccount(page, 'admin', false, undefined, overrides);
+  await launchSearch(page);
+  await page.locator('#matos_search_input').fill('jose da silva');
+  await page.locator('[data-search-type="cobrancas"]').click();
+  await page.locator(`[data-search-key="cobrancas:${secondId}"]`).click();
+  await page.getByRole('button', { name: 'Localizar em Pagamentos' }).click();
+  await expect(page.locator('#content')).toContainText('Este registro não aparece nesta lista.');
+  await expect(page.locator('[data-matos-search-focused]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Voltar aos resultados' }).click();
+  await expect(page.locator(`[data-search-key="cobrancas:${secondId}"]`)).toBeVisible();
+});
+
+test('proprietário localiza pagamento no relatório autorizado, sem acessar a tela operacional', async ({ page }) => {
+  await openAccount(page, 'proprietario_consulta');
+  await launchSearch(page);
+  await page.locator('#matos_search_input').fill('jose da silva');
+  await page.locator('[data-search-type="cobrancas"]').click();
+  await page.locator('.matos-search-result').click();
+  await expect(page.locator('[data-search-go="Pagamentos"]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Localizar em Relatórios' }).click();
+  await expect(page.locator('#simpleReportMonth')).toHaveValue('2026-11');
+  await expect(page.locator('tr[data-matos-search-focused="true"]')).toHaveAttribute('data-matos-record-id', DB.cobrancas[0].id);
+  await expect(page.locator('#quickPayment')).toHaveCount(0);
 });
