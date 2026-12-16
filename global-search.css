@@ -63,3 +63,17 @@
  .matos-search-head{gap:8px}
 }
 @media(prefers-reduced-motion:reduce){.matos-search-overlay{backdrop-filter:none}}
+
+/* Keep the selected row visible without hiding neighboring records or changing sort. */
+.matos-search-position{display:flex;gap:.45rem .8rem;align-items:center;flex-wrap:wrap;padding:.55rem .7rem;margin:0 0 .45rem;background:#e9f5ff;color:#123a60;border:1px solid #9dc5e3;border-radius:9px;font-size:.78rem;font-weight:700}
+tr[data-matos-search-focused]{scroll-margin-block:5rem}
+tr[data-matos-search-focused]>td{background:#eff8ff!important;color:#123a60}
+tr[data-matos-search-focused]>td:first-child{box-shadow:inset 3px 0 #216eaa}
+.matos-search-return{background:#fff;border:1px solid #92bdde;border-radius:6px;color:#123a60;min-height:32px;padding:.3rem .55rem;font:inherit;cursor:pointer}
+.matos-search-return:focus-visible{outline:2px solid #123a60;outline-offset:2px}
+@media(max-width:850px){.matos-search-return{min-height:42px}}
+@media print{
+ .matos-search-position{display:none!important}
+ tr[data-matos-search-focused]>td{background:inherit!important;color:inherit}
+ tr[data-matos-search-focused]>td:first-child{box-shadow:none}
+}

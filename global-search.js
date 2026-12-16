@@ -27,6 +27,15 @@
   var selectedType = 'todos';
   var searchTimer = null;
   var keyboardBound = false;
+  var stopReveal = null;
+  var LIST_SELECTOR = {
+    Cadastros: '.matos-portfolio-properties',
+    Inquilinos: '.matos-portfolio-tenants',
+    Pagamentos: '#paymentMonth',
+    Contratos: '.matos-portfolio-contracts',
+    Chamados: '[data-matos-search-list="manutencoes"]',
+    Relatórios: '#simpleReportMonth',
+  };
 
   function safe(value) {
     return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) {
@@ -165,6 +174,7 @@
   }
   function clearIndex() {
     indexState = null;
+    if (stopReveal) stopReveal();
     close();
   }
   async function fetchCategory(source, token) {
@@ -314,24 +324,85 @@
       '<p>' + safe(item.subtitle) + '</p>' + note + '<dl>' + item.details.map(function (pair) {
         return '<div><dt>' + safe(pair[0]) + '</dt><dd>' + safe(pair[1]) + '</dd></div>';
       }).join('') + '</dl>' + (target ? '<button type="button" class="matos-search-go" data-search-go="' +
-      safe(target) + '">Abrir ' + safe(target) + '</button>' : '') + '</div>';
+      safe(target) + '">' + (canReveal(item, target) ? 'Localizar em ' : 'Abrir ') + safe(target) + '</button>' : '') + '</div>';
     var focusTarget = panel.querySelector(focusSelector) || panel.querySelector('[data-search-back]');
     if (shouldFocus && focusTarget) focusTarget.focus({ preventScroll: !!refresh });
   }
+  function canReveal(item, section) {
+    return ({ imoveis: ['Cadastros'], inquilinos: ['Inquilinos'], cobrancas: ['Pagamentos', 'Relatórios'],
+      contratos: ['Contratos'], manutencoes: ['Chamados'] }[item.kind] || []).includes(section) && !!item.id;
+  }
+  function followResult(section, item, context) {
+    var content = document.getElementById('content');
+    if (!content || page !== section) return;
+    var observer;
+    var timer;
+    function stop() {
+      if (observer) observer.disconnect();
+      clearTimeout(timer);
+      if (stopReveal === stop) stopReveal = null;
+    }
+    stopReveal = stop;
+    function stillCurrent() {
+      var who = identity();
+      return !!who && who.key === context.who && page === section && content === document.getElementById('content');
+    }
+    function renderNotice(row) {
+      if (!stillCurrent()) return;
+      var note = document.createElement('div');
+      note.className = 'matos-search-position';
+      var message = document.createElement('span');
+      message.setAttribute('role', 'status');
+      message.textContent = row ? 'Registro encontrado pela busca' :
+        'Este registro não aparece nesta lista. Os detalhes continuam disponíveis na busca.';
+      var back = document.createElement('button');
+      back.type = 'button';
+      back.className = 'matos-search-return';
+      back.textContent = 'Voltar aos resultados';
+      back.addEventListener('click', function () {
+        if (stillCurrent()) open(context.query, context.kind);
+      });
+      note.append(message, back);
+      if (!row) {
+        content.prepend(note);
+        back.focus();
+        return;
+      }
+      row.dataset.matosSearchFocused = 'true';
+      row.tabIndex = -1;
+      row.firstElementChild.prepend(note);
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: 'center', inline: 'nearest' });
+    }
+    function match(timedOut) {
+      if (!stillCurrent() || root()) return stop();
+      var row = Array.prototype.find.call(content.querySelectorAll('tr[data-matos-record-id]'), function (candidate) {
+        return candidate.dataset.matosRecordKind === item.kind && candidate.dataset.matosRecordId === String(item.id);
+      });
+      if (row || timedOut || content.querySelector(LIST_SELECTOR[section])) {
+        stop();
+        renderNotice(row);
+      }
+    }
+    observer = new MutationObserver(function () { match(false); });
+    observer.observe(content, { childList: true, subtree: true });
+    timer = setTimeout(function () { match(true); }, 10000);
+    match(false);
+  }
   function navigate(section) {
-    if (!canSearch()) return close();
-    var available = Array.prototype.some.call(document.querySelectorAll('.side [data-page]'), function (btn) {
-      return btn.getAttribute('data-page') === section;
-    });
-    if (!available) return;
+    var who = identity();
+    if (!who) return close();
     var item = detailItem;
     if (!item || permittedSection(item) !== section) return;
-    if (item && item.period && /^\d{4}-\d{2}$/.test(item.period)) {
+    var context = { who: who.key, query: currentQuery, kind: selectedType };
+    var shouldReveal = canReveal(item, section);
+    if (item.kind === 'cobrancas' && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(item.period)) {
       if (section === 'Pagamentos') window._simpleMonth = item.period;
-      if (section === 'Relatórios') window._reportMonth = item.period;
+      if (section === 'Relatórios') window._simpleReportMonth = item.period;
     }
     close();
     goQuick(section);
+    if (shouldReveal) followResult(section, item, context);
   }
   function executeSearch(retry) {
     var modal = root();
@@ -353,7 +424,7 @@
     clearTimeout(searchTimer);
     searchTimer = setTimeout(executeSearch, 180);
   }
-  function open(value) {
+  function open(value, kind) {
     if (!canSearch()) return;
     if (root()) {
       var existingInput = document.getElementById('matos_search_input');
@@ -380,7 +451,7 @@
     document.body.appendChild(overlay);
     document.body.classList.add('matos-search-open');
     var input = document.getElementById('matos_search_input');
-    selectedType = 'todos';
+    selectedType = TYPES.some(function (type) { return type.kind === kind; }) ? kind : 'todos';
     currentQuery = '';
     input.value = String(value || '').slice(0, 100);
     input.addEventListener('input', scheduleSearch);
@@ -470,6 +541,7 @@
   }
   var previousShell = window.shell || shell;
   shell = function () {
+    if (stopReveal) stopReveal();
     close();
     var outcome = previousShell.apply(this, arguments);
     bindHeader();

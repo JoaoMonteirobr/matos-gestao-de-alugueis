@@ -158,7 +158,7 @@ describe('Configurações: cadastros e segurança do responsável', () => {
     expect(app2).toContain("'Imóveis':'imóvel'");
     expect(app2).toContain("'Contratos':'contrato'");
     expectAssetAtLeast(html, 'simple-ui.js', '26');
-    expect(html).toContain('/app2.js?v=20261113-3');
+    expectAssetAtLeast(html, 'app2.js', '20261113-3');
     expect(html).toContain('/enhancements.js?v=20261108-2');
   });
 });
