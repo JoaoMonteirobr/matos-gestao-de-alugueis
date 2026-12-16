@@ -19,18 +19,13 @@
     { kind: 'manutencoes', label: 'Chamados' },
   ];
   var TTL_MS = 120000;
-  var records = [];
-  var indexedFor = '';
-  var indexedAt = 0;
-  var loadingFor = '';
-  var pending = null;
+  var indexState = null;
   var overlay = null;
   var filtered = [];
   var detailItem = null;
   var currentQuery = '';
   var selectedType = 'todos';
   var searchTimer = null;
-  var searchGeneration = 0;
   var keyboardBound = false;
 
   function safe(value) {
@@ -126,13 +121,16 @@
       var person = t && t.nome || 'Inquilino não identificado';
       var period = monthLabel(pay.competencia || pay.vencimento);
       var paid = Number(pay.valor_pago || 0);
-      var total = Number(pay.aluguel || 0) + Number(pay.outros_encargos || 0);
+      var rent = Number(pay.aluguel || 0);
+      var extras = Number(pay.outros_encargos || 0);
+      var total = rent + extras;
       var situation = pay.status || (paid >= total && total > 0 ? 'pago' : 'pendente');
       var title = 'Pagamento · ' + period;
       result.push(entry('cobrancas', pay, title, person + ' · ' + place, situation, [
-        ['Competência', period], ['Inquilino', person], ['Imóvel', place],
-        ['Vencimento', brDate(pay.vencimento)], ['Previsto', brMoney(total)],
-        ['Recebido', brMoney(paid)], ['Situação', situation],
+        ['Mês de referência', period], ['Inquilino', person], ['Imóvel', place],
+        ['Vencimento', brDate(pay.vencimento)], ['Data do pagamento', brDate(pay.data_pagamento)],
+        ['Aluguel', brMoney(rent)], ['Outros encargos registrados', brMoney(extras)],
+        ['Previsto', brMoney(total)], ['Recebido', brMoney(paid)], ['Situação', situation],
       ], [person, place, pay.competencia, pay.vencimento, brDate(pay.vencimento), pay.data_pagamento,
         brMoney(total), brMoney(paid), String(total), String(paid), 'aluguel', 'recebimento', p && [p.endereco, p.numero, p.bairro].join(' ')]));
     });
@@ -162,16 +160,11 @@
     return canSearch() ? {
       id: session.user.id,
       token: session.access_token,
-      key: session.user.id + '|' + session.access_token,
+      key: session.user.id + '|' + currentRole + '|' + session.access_token,
     } : null;
   }
   function clearIndex() {
-    records = [];
-    indexedFor = '';
-    indexedAt = 0;
-    loadingFor = '';
-    pending = null;
-    searchGeneration++;
+    indexState = null;
     close();
   }
   async function fetchCategory(source, token) {
@@ -186,30 +179,49 @@
     }
     return rows;
   }
-  function ensureIndex(who) {
-    if (indexedFor === who.key && Date.now() - indexedAt < TTL_MS) return Promise.resolve(records);
-    if (pending && loadingFor === who.key) return pending;
-    loadingFor = who.key;
-    pending = Promise.all(SOURCES.map(function (s) { return fetchCategory(s, who.token); }))
-      .then(function (lists) {
-        var current = identity();
-        if (!current || current.key !== who.key) throw new Error('Sessão alterada durante a pesquisa.');
-        var data = {};
-        SOURCES.forEach(function (source, i) { data[source.table] = lists[i]; });
-        var index = buildIndex(data);
-        if (loadingFor === who.key) {
-          records = index;
-          indexedFor = who.key;
-          indexedAt = Date.now();
+  function isCurrent(state) {
+    var who = identity();
+    return indexState === state && who && who.key === state.key;
+  }
+  function refreshResults(state) {
+    var input = document.getElementById('matos_search_input');
+    if (!isCurrent(state) || !input || input.value.trim().slice(0, 100) !== currentQuery ||
+        normalize(currentQuery).length < 2) return;
+    if (detailItem) {
+      var updated = state.records.find(function (item) { return item.key === detailItem.key; });
+      if (updated) renderDetail(updated, true);
+    } else {
+      renderResults();
+    }
+  }
+  function ensureIndex(who, retry) {
+    var state = indexState;
+    if (state && state.key === who.key && (state.pending.size || Date.now() - state.at < TTL_MS) && !retry) return;
+    if (retry && (!state || state.key !== who.key || state.pending.size || !state.failed.size)) return;
+    if (!retry) {
+      state = { key: who.key, data: {}, records: [], pending: new Set(), failed: new Set(), at: 0 };
+      indexState = state;
+    }
+    var sources = SOURCES.filter(function (source) { return !retry || state.failed.has(source.table); });
+    sources.forEach(function (source) {
+      state.pending.add(source.table);
+      state.failed.delete(source.table);
+    });
+    sources.forEach(function (source) {
+      function settle(rows) {
+        if (!isCurrent(state)) return;
+        state.pending.delete(source.table);
+        if (rows) {
+          state.data[source.table] = rows;
+          state.records = buildIndex(state.data);
+        } else {
+          state.failed.add(source.table);
         }
-        return index;
-      }).finally(function () {
-        if (loadingFor === who.key) {
-          pending = null;
-          loadingFor = '';
-        }
-      });
-    return pending;
+        if (!state.pending.size) state.at = Date.now();
+        refreshResults(state);
+      }
+      fetchCategory(source, who.token).then(settle, function () { settle(null); });
+    });
   }
   function label(kind) {
     var choice = TYPES.find(function (x) { return x.kind === kind; });
@@ -231,7 +243,6 @@
   function root() { return document.getElementById('matos_global_search'); }
   function close() {
     clearTimeout(searchTimer);
-    searchGeneration++;
     var existing = root();
     if (existing) existing.remove();
     overlay = null;
@@ -249,40 +260,63 @@
     var panel = document.getElementById('matos_search_content');
     var filterBar = document.getElementById('matos_search_filters');
     if (!panel || !filterBar) return;
-    filterBar.innerHTML = TYPES.map(function (x) {
-      return '<button type="button" class="matos-search-filter' + (x.kind === selectedType ? ' active' : '') +
-        '" data-search-type="' + x.kind + '" aria-pressed="' + (x.kind === selectedType) + '">' + safe(x.label) + '</button>';
-    }).join('');
+    filterBar.querySelectorAll('[data-search-type]').forEach(function (button) {
+      var active = button.getAttribute('data-search-type') === selectedType;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+    var activeResult = document.activeElement && document.activeElement.getAttribute('data-search-key');
+    var canRestore = activeResult || panel.contains(document.activeElement);
     detailItem = null;
-    filtered = searchIndex(records, currentQuery, selectedType, 30);
+    var state = indexState && isCurrent(indexState) ? indexState : null;
+    var pending = state && state.pending.size;
+    var failed = state && state.failed.size;
+    var note = pending ? 'Ainda buscando em outras categorias…' : failed ? 'Não foi possível consultar todas as categorias.' : '';
+    var retry = !pending && failed ? ' <button type="button" class="matos-search-back" data-search-retry="1">Tentar novamente</button>' : '';
+    filtered = searchIndex(state ? state.records : [], currentQuery, selectedType, 30);
     if (!filtered.length) {
-      showHint('Nenhum registro encontrado. Confira o nome, endereço, competência ou situação.');
+      var empty = pending ? 'Buscando registros do seu acesso…' : failed ? note : 'Nenhum registro encontrado. Confira o nome, endereço, competência ou situação.';
+      panel.innerHTML = '<div class="matos-search-state" role="status">' + safe(empty) + retry + '</div>';
+      if (canRestore) document.getElementById('matos_search_input').focus();
       return;
     }
     panel.innerHTML = '<p class="matos-search-count" role="status">' + filtered.length +
       (filtered.length === 30 ? ' primeiros resultados' : ' resultado(s)') +
-      ' · selecione um registro para ver os detalhes</p><div class="matos-search-results">' +
+      (note ? ' · ' + safe(note) : ' · selecione um registro para ver os detalhes') + retry +
+      '</p><div class="matos-search-results">' +
       filtered.map(function (item, i) {
         return '<button type="button" class="matos-search-result" data-search-position="' + i +
-          '"><span class="matos-search-kind">' + safe(label(item.kind)) +
+          '" data-search-key="' + safe(item.key) + '"><span class="matos-search-kind">' + safe(label(item.kind)) +
           '</span><strong>' + safe(item.title) + '</strong><small>' + safe(item.subtitle) +
           '</small>' + (item.status ? '<span class="matos-search-status">' + safe(item.status) + '</span>' : '') +
           '</button>';
       }).join('') + '</div>';
+    if (canRestore) {
+      var replacement = Array.prototype.find.call(panel.querySelectorAll('[data-search-key]'), function (button) {
+        return activeResult && button.getAttribute('data-search-key') === activeResult;
+      });
+      (replacement || document.getElementById('matos_search_input')).focus({ preventScroll: true });
+    }
   }
-  function renderDetail(item) {
+  function renderDetail(item, refresh) {
     detailItem = item;
     var panel = document.getElementById('matos_search_content');
     if (!panel) return;
     var target = permittedSection(item);
+    var previousFocus = document.activeElement;
+    var focusSelector = previousFocus && previousFocus.hasAttribute('data-search-go') ? '[data-search-go]' : '[data-search-back]';
+    var shouldFocus = !refresh || panel.contains(previousFocus);
+    var state = indexState && isCurrent(indexState) ? indexState : null;
+    var note = state && state.pending.size ? '<p class="muted">Ainda carregando vínculos…</p>' :
+      state && state.failed.size ? '<p class="muted">Alguns vínculos podem estar indisponíveis.</p>' : '';
     panel.innerHTML = '<div class="matos-search-detail"><button class="matos-search-back" type="button" data-search-back="1">← Resultados</button>' +
       '<span class="matos-search-kind">' + safe(label(item.kind)) + '</span><h3>' + safe(item.title) + '</h3>' +
-      '<p>' + safe(item.subtitle) + '</p><dl>' + item.details.map(function (pair) {
+      '<p>' + safe(item.subtitle) + '</p>' + note + '<dl>' + item.details.map(function (pair) {
         return '<div><dt>' + safe(pair[0]) + '</dt><dd>' + safe(pair[1]) + '</dd></div>';
       }).join('') + '</dl>' + (target ? '<button type="button" class="matos-search-go" data-search-go="' +
       safe(target) + '">Abrir ' + safe(target) + '</button>' : '') + '</div>';
-    var back = panel.querySelector('[data-search-back]');
-    if (back) back.focus();
+    var focusTarget = panel.querySelector(focusSelector) || panel.querySelector('[data-search-back]');
+    if (shouldFocus && focusTarget) focusTarget.focus({ preventScroll: !!refresh });
   }
   function navigate(section) {
     if (!canSearch()) return close();
@@ -299,26 +333,21 @@
     close();
     goQuick(section);
   }
-  function executeSearch() {
+  function executeSearch(retry) {
     var modal = root();
     if (!modal) return;
     var input = document.getElementById('matos_search_input');
     currentQuery = input ? input.value.trim().slice(0, 100) : '';
-    var generation = ++searchGeneration;
+    detailItem = null;
     if (normalize(currentQuery).length < 2) {
+      filtered = [];
       showHint('Digite pelo menos 2 caracteres. Pesquise por nome, endereço, contrato, mês ou valor.');
       return;
     }
-    showHint('Buscando registros do seu acesso…');
     var who = identity();
     if (!who) return close();
-    ensureIndex(who).then(function () {
-      if (generation !== searchGeneration || !root() || !identity() || identity().key !== who.key) return;
-      renderResults();
-    }).catch(function () {
-      if (generation !== searchGeneration || !root()) return;
-      showHint('Não foi possível consultar os registros. Verifique sua conexão e tente novamente.');
-    });
+    ensureIndex(who, retry === true);
+    renderResults();
   }
   function scheduleSearch() {
     clearTimeout(searchTimer);
@@ -365,6 +394,7 @@
       if (e.target === overlay) return close();
       if (!e.target || typeof e.target.closest !== 'function') return;
       if (e.target.closest('[data-search-close]')) return close();
+      if (e.target.closest('[data-search-retry]')) return executeSearch(true);
       var filter = e.target.closest('[data-search-type]');
       if (filter) { selectedType = filter.getAttribute('data-search-type'); return executeSearch(); }
       var result = e.target.closest('[data-search-position]');
