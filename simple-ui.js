@@ -22,30 +22,24 @@ function isoMonth(d){return (d||rioBrancoDate()).slice(0,7)}
 function monthStart(k){return k+'-01'}
 function monthEnd(k){var p=k.split('-');return new Date(Number(p[0]),Number(p[1]),0).toISOString().slice(0,10)}
 function activeInMonth(c,k){var a=monthStart(k),b=monthEnd(k),ini=String(c.data_inicio||'').slice(0,10),fim=String(c.data_fim||'').slice(0,10),status=String(c.status||'').toLowerCase();/* As datas do contrato são a fonte principal para a competência. Um status encerrado não deve apagar meses em que o contrato esteve vigente. */if(ini&&ini>b)return false;if(fim&&fim<a)return false;if(!ini&&!fim&&status==='encerrado')return false;return true}
-function apartment(im){return String(im&&im.tipo||'').trim().toLowerCase()==='apartamento'}
-function dueDate(c,k,im,pay){
- if(apartment(im)&&!(pay&&pay.status==='pago'&&pay.vencimento))return k+'-05';
- var day=Math.max(1,Math.min(28,Number(c&&c.dia_vencimento||10)));
- return pay&&pay.vencimento||k+'-'+String(day).padStart(2,'0')
+function dueDate(k,pay){
+ return pay&&pay.status==='pago'&&pay.vencimento||k+'-05'
 }
 function contractForPayment(cts,im,k,tenant){
  if(!im)return null;
- var matches=cts.filter(function(c){return c.imovel_id===im.id&&(!tenant||c.inquilino_id===tenant)});
- var current=matches.find(function(c){return activeInMonth(c,k)});
- return current||(!apartment(im)?matches[0]:null)
+ return cts.find(function(c){
+  return c.imovel_id===im.id&&(!tenant||c.inquilino_id===tenant)&&activeInMonth(c,k)
+ })||null
 }
-function bindContractDay(select,day,ims,status){
- if(!select||!day)return;
- var custom=day.value||'10';
+function bindContractDay(day,status){
+ if(!day)return;
+ var original=day.value;
  function sync(){
-  var im=ims.find(function(x){return x.id===select.value});
-  var fixed=apartment(im)&&(!status||status.value!=='encerrado');
-  if(!day.readOnly)custom=day.value||'10';
-  day.readOnly=fixed;
-  day.value=fixed?'5':custom;
-  day.title=fixed?'O aluguel de apartamentos vence todo dia 5.':''
+  var closed=status&&status.value==='encerrado';
+  day.readOnly=true;
+  day.value=closed&&original?original:'5';
+  day.title=closed?'Dia registrado no contrato encerrado.':'O aluguel vence todo dia 5.'
  }
- select.addEventListener('change',sync);
  if(status)status.addEventListener('change',sync);
  sync()
 }
@@ -56,13 +50,13 @@ function buildLedger(contracts,charges,ims,inqs,k){
  var used={};
  var rows=contracts.filter(function(c){return activeInMonth(c,k)}).map(function(c){
   var im=ims.find(function(x){return x.id===c.imovel_id}),inq=inqs.find(function(x){return x.id===c.inquilino_id}),pay=paymentFor(c.id,k,charges,c.imovel_id),prev=expected(c,im),paid=Number(pay&&pay.valor_pago||0);if(c.imovel_id)used[c.imovel_id]=true;
-  return {contract:c,charge:pay,property:im,tenant:inq,expected:prev,paid:paid,pending:Math.max(0,prev-paid),status:paid>=prev&&prev>0?'pago':'pendente',due:dueDate(c,k,im,pay)}
+  return {contract:c,charge:pay,property:im,tenant:inq,expected:prev,paid:paid,pending:Math.max(0,prev-paid),status:paid>=prev&&prev>0?'pago':'pendente',due:dueDate(k,pay)}
  });
- ims.filter(function(im){return !used[im.id]&&Number(im.aluguel_base||0)>0}).forEach(function(im){var pay=paymentFor(null,k,charges,im.id),inq=inqs.find(function(x){return x.id===im.inquilino_id}),prev=Number(im.aluguel_base||0),paid=Number(pay&&pay.valor_pago||0),virtual={id:'property:'+im.id,imovel_id:im.id,inquilino_id:im.inquilino_id||null,aluguel_atual:prev,dia_vencimento:5};rows.push({contract:virtual,charge:pay,property:im,tenant:inq,expected:prev,paid:paid,pending:Math.max(0,prev-paid),status:paid>=prev&&prev>0?'pago':'pendente',due:dueDate(virtual,k,im,pay)})});
+ ims.filter(function(im){return !used[im.id]&&Number(im.aluguel_base||0)>0}).forEach(function(im){var pay=paymentFor(null,k,charges,im.id),inq=inqs.find(function(x){return x.id===im.inquilino_id}),prev=Number(im.aluguel_base||0),paid=Number(pay&&pay.valor_pago||0),virtual={id:'property:'+im.id,imovel_id:im.id,inquilino_id:im.inquilino_id||null,aluguel_atual:prev,dia_vencimento:5};rows.push({contract:virtual,charge:pay,property:im,tenant:inq,expected:prev,paid:paid,pending:Math.max(0,prev-paid),status:paid>=prev&&prev>0?'pago':'pendente',due:dueDate(k,pay)})});
  // O relatório continua somando todos os pendentes. A tabela distingue os já vencidos.
  var today=rioBrancoDate();
  rows.forEach(function(r){
-  if(!apartment(r.property)||r.status==='pago'||r.due>=today)return;
+  if(!r.property||r.status==='pago'||r.due>=today)return;
   var im=r.property,tenant=r.tenant,ct=r.contract;
   if(r.charge){r.overdue=r.charge.status!=='pago';return}
   if(im.status!=='ocupado'||!tenant||tenant.status!=='ativo'||r.expected<=0)return;
@@ -185,40 +179,37 @@ async function openQuickPayment(k){
  E('modal').classList.add('matos-portfolio-dialog');
  function close(){E('modal').remove()}E('closemodal').onclick=E('cancelmodal').onclick=close;
  E('qp_property').onchange=function(){var o=this.options[this.selectedIndex];E('qp_value').value=o&&o.dataset.rent||''};
- E('saveQuickPayment').onclick=async function(){var msg=E('formmsg'),property=E('qp_property').value,date=E('qp_date').value,value=Number(E('qp_value').value||0);if(!property||!date||value<=0){msg.innerHTML='<div class="notice err">Selecione o imóvel/inquilino e informe data e valor.</div>';return}var im=ims.find(function(x){return x.id===property}),ct=contractForPayment(cts,im,k),tenant=ct&&ct.inquilino_id||im&&im.inquilino_id||null,rent=Number(ct&&ct.aluguel_atual||im&&im.aluguel_base||value),old=paymentFor(ct&&ct.id,k,charges,property);if(old&&!confirm('Já existe um pagamento lançado para este imóvel nesta competência. Deseja atualizar o lançamento existente?'))return;var obj={inquilino_id:tenant,imovel_id:property,contrato_id:ct?ct.id:null,competencia:k+'-01',vencimento:ct?dueDate(ct,k,im):k+'-05',aluguel:rent,outros_encargos:Number(old&&old.outros_encargos||0),valor_pago:value,data_pagamento:date,forma_pagamento:'pix',status:value>=rent?'pago':'pendente',observacoes:old&&old.observacoes||'Pagamento registrado pelo lançamento rápido.'};try{msg.innerHTML='<div class="notice">Registrando...</div>';await savePaymentWithProof(obj,old,E('qp_proof').files&&E('qp_proof').files[0]);cache.cobrancas=null;close();paymentsPage()}catch(e){msg.innerHTML='<div class="notice err">'+esc(e.message)+'</div>'}}
+ E('saveQuickPayment').onclick=async function(){var msg=E('formmsg'),property=E('qp_property').value,date=E('qp_date').value,value=Number(E('qp_value').value||0);if(!property||!date||value<=0){msg.innerHTML='<div class="notice err">Selecione o imóvel/inquilino e informe data e valor.</div>';return}var im=ims.find(function(x){return x.id===property}),ct=contractForPayment(cts,im,k),tenant=ct&&ct.inquilino_id||im&&im.inquilino_id||null,rent=Number(ct&&ct.aluguel_atual||im&&im.aluguel_base||value),old=paymentFor(ct&&ct.id,k,charges,property);if(old&&!confirm('Já existe um pagamento lançado para este imóvel nesta competência. Deseja atualizar o lançamento existente?'))return;var obj={inquilino_id:tenant,imovel_id:property,contrato_id:ct?ct.id:null,competencia:k+'-01',vencimento:dueDate(k,old),aluguel:rent,outros_encargos:Number(old&&old.outros_encargos||0),valor_pago:value,data_pagamento:date,forma_pagamento:'pix',status:value>=rent?'pago':'pendente',observacoes:old&&old.observacoes||'Pagamento registrado pelo lançamento rápido.'};try{msg.innerHTML='<div class="notice">Registrando...</div>';await savePaymentWithProof(obj,old,E('qp_proof').files&&E('qp_proof').files[0]);cache.cobrancas=null;close();paymentsPage()}catch(e){msg.innerHTML='<div class="notice err">'+esc(e.message)+'</div>'}}
 }
 async function openManualPayment(k){
  if(currentRole!=='admin')return;
  await Promise.all([dbGet('inquilinos'),dbGet('imoveis'),dbGet('contratos'),dbGet('cobrancas')]);
  var inqs=cache.inquilinos||[],ims=cache.imoveis||[],cts=cache.contratos||[],charges=cache.cobrancas||[],today=rioBrancoDate();
- document.body.insertAdjacentHTML('beforeend','<div class="modalbg" id="modal"><div class="modal simple-modal"><div class="modalhead"><div><h2>Adicionar pagamento</h2><small>Registre o recebimento mesmo sem contrato listado na competência</small></div><button id="closemodal" class="close">×</button></div><div class="modalbody"><div id="formmsg"></div><div class="formgrid"><div class="field full"><span class="lbl">Inquilino *</span><select id="mp_tenant" class="inp"><option value="">Selecione</option>'+inqs.map(function(x){return '<option value="'+x.id+'">'+esc(x.nome)+'</option>'}).join('')+'</select></div><div class="field full"><span class="lbl">Imóvel *</span><select id="mp_property" class="inp"><option value="">Selecione</option>'+ims.map(function(x){return '<option value="'+x.id+'">'+esc(x.nome||x.endereco||'Imóvel')+'</option>'}).join('')+'</select></div><div class="field"><span class="lbl">Valor recebido *</span><input id="mp_value" class="inp" type="number" min="0.01" step="0.01"></div><div class="field"><span class="lbl">Data do pagamento *</span><input id="mp_date" class="inp" type="date" value="'+today+'"></div><div class="field"><span class="lbl">Vencimento</span><input id="mp_due" class="inp" type="date" value="'+k+'-10"></div><div class="field"><span class="lbl">Forma de pagamento</span><select id="mp_method" class="inp"><option value="pix">PIX</option><option value="transferencia">Transferência</option><option value="dinheiro">Dinheiro</option><option value="boleto">Boleto</option><option value="outro">Outro</option></select></div><div class="field full"><span class="lbl">Comprovante (opcional)</span><input id="mp_proof" class="inp pay-proof-select" type="file" accept="image/jpeg,image/png,image/webp,application/pdf"><small>Foto ou PDF, até 10 MB. Caso não tenha comprovante, deixe vazio.</small></div><div class="field full"><span class="lbl">Observação</span><textarea id="mp_note" class="inp"></textarea></div></div></div><div class="modalfoot"><button id="cancelmodal" class="btn secondary">Cancelar</button><button id="saveManualPayment" class="btn primary">Salvar pagamento</button></div></div></div>');
+ document.body.insertAdjacentHTML('beforeend','<div class="modalbg" id="modal"><div class="modal simple-modal"><div class="modalhead"><div><h2>Adicionar pagamento</h2><small>Registre o recebimento mesmo sem contrato listado na competência</small></div><button id="closemodal" class="close">×</button></div><div class="modalbody"><div id="formmsg"></div><div class="formgrid"><div class="field full"><span class="lbl">Inquilino *</span><select id="mp_tenant" class="inp"><option value="">Selecione</option>'+inqs.map(function(x){return '<option value="'+x.id+'">'+esc(x.nome)+'</option>'}).join('')+'</select></div><div class="field full"><span class="lbl">Imóvel *</span><select id="mp_property" class="inp"><option value="">Selecione</option>'+ims.map(function(x){return '<option value="'+x.id+'">'+esc(x.nome||x.endereco||'Imóvel')+'</option>'}).join('')+'</select></div><div class="field"><span class="lbl">Valor recebido *</span><input id="mp_value" class="inp" type="number" min="0.01" step="0.01"></div><div class="field"><span class="lbl">Data do pagamento *</span><input id="mp_date" class="inp" type="date" value="'+today+'"></div><div class="field"><span class="lbl">Vencimento</span><input id="mp_due" class="inp" type="date" readonly value="'+dueDate(k)+'" title="O aluguel vence todo dia 5."></div><div class="field"><span class="lbl">Forma de pagamento</span><select id="mp_method" class="inp"><option value="pix">PIX</option><option value="transferencia">Transferência</option><option value="dinheiro">Dinheiro</option><option value="boleto">Boleto</option><option value="outro">Outro</option></select></div><div class="field full"><span class="lbl">Comprovante (opcional)</span><input id="mp_proof" class="inp pay-proof-select" type="file" accept="image/jpeg,image/png,image/webp,application/pdf"><small>Foto ou PDF, até 10 MB. Caso não tenha comprovante, deixe vazio.</small></div><div class="field full"><span class="lbl">Observação</span><textarea id="mp_note" class="inp"></textarea></div></div></div><div class="modalfoot"><button id="cancelmodal" class="btn secondary">Cancelar</button><button id="saveManualPayment" class="btn primary">Salvar pagamento</button></div></div></div>');
  function close(){E('modal').remove()}E('closemodal').onclick=E('cancelmodal').onclick=close;
  function syncManualPayment(im,ct){
-  var due=E('mp_due'),fixed=apartment(im);
-  due.readOnly=fixed;
-  due.title=fixed?'O aluguel de apartamentos vence todo dia 5.':'';
-  due.value=dueDate(ct,k,im);
+  var existing=im&&paymentFor(ct&&ct.id,k,charges,im.id);
+  E('mp_due').value=dueDate(k,existing);
   E('mp_value').value=ct&&ct.aluguel_atual||im&&im.aluguel_base||''
  }
  E('mp_tenant').onchange=function(){
   var id=this.value,ct=cts.find(function(c){return c.inquilino_id===id&&activeInMonth(c,k)});
-  var linked=ims.filter(function(x){return id&&x.inquilino_id===id&&apartment(x)});
-  if(!ct&&!linked.length)ct=cts.find(function(c){return c.inquilino_id===id});
+  var linked=ims.filter(function(x){return id&&x.inquilino_id===id});
   var selected=ims.find(function(x){return x.id===E('mp_property').value});
   var im=ct?ims.find(function(x){return x.id===ct.imovel_id}):linked.length===1?linked[0]:null;
-  if(!im&&selected&&(!apartment(selected)||selected.inquilino_id===id))return;
+  if(!im&&selected&&selected.inquilino_id===id)return;
   E('mp_property').value=im&&im.id||'';
   syncManualPayment(im,ct)
  };
  E('mp_property').onchange=function(){
   var id=this.value,im=ims.find(function(x){return x.id===id});
   var ct=contractForPayment(cts,im,k);
-  if(ct||apartment(im))E('mp_tenant').value=ct&&ct.inquilino_id||im.inquilino_id||'';
+  E('mp_tenant').value=ct&&ct.inquilino_id||im&&im.inquilino_id||'';
   syncManualPayment(im,ct)
  };
- E('saveManualPayment').onclick=async function(){var msg=E('formmsg'),tenant=E('mp_tenant').value,property=E('mp_property').value,value=Number(E('mp_value').value||0),date=E('mp_date').value,due=E('mp_due').value;if(!tenant||!property||value<=0||!date){msg.innerHTML='<div class="notice err">Selecione inquilino e imóvel e informe valor e data do pagamento.</div>';return}var im=ims.find(function(x){return x.id===property});
+ E('saveManualPayment').onclick=async function(){var msg=E('formmsg'),tenant=E('mp_tenant').value,property=E('mp_property').value,value=Number(E('mp_value').value||0),date=E('mp_date').value;if(!tenant||!property||value<=0||!date){msg.innerHTML='<div class="notice err">Selecione inquilino e imóvel e informe valor e data do pagamento.</div>';return}var im=ims.find(function(x){return x.id===property});
  var ct=contractForPayment(cts,im,k,tenant);
- var expectedValue=Number(ct&&ct.aluguel_atual||apartment(im)&&im.aluguel_base||value),obj={inquilino_id:tenant,imovel_id:property,contrato_id:ct?ct.id:null,competencia:k+'-01',vencimento:apartment(im)?k+'-05':due||k+'-10',aluguel:expectedValue,outros_encargos:0,valor_pago:value,data_pagamento:date,forma_pagamento:E('mp_method').value,status:value>=expectedValue?'pago':'pendente',observacoes:E('mp_note').value||null};var old=paymentFor(ct&&ct.id,k,charges,property);if(old&&!confirm('Já existe um pagamento para este imóvel nesta competência. Deseja atualizar o existente?'))return;var btn=this;btn.disabled=true;try{msg.innerHTML='<div class="notice">Salvando pagamento e comprovante...</div>';await savePaymentWithProof(obj,old,E('mp_proof').files&&E('mp_proof').files[0]);cache.cobrancas=null;close();paymentsPage()}catch(e){btn.disabled=false;msg.innerHTML='<div class="notice err">'+esc(e.message)+'</div>'}}
+ var expectedValue=Number(ct&&ct.aluguel_atual||im&&im.aluguel_base||value),obj={inquilino_id:tenant,imovel_id:property,contrato_id:ct?ct.id:null,competencia:k+'-01',vencimento:dueDate(k),aluguel:expectedValue,outros_encargos:0,valor_pago:value,data_pagamento:date,forma_pagamento:E('mp_method').value,status:value>=expectedValue?'pago':'pendente',observacoes:E('mp_note').value||null};var old=paymentFor(ct&&ct.id,k,charges,property);if(old&&!confirm('Já existe um pagamento para este imóvel nesta competência. Deseja atualizar o existente?'))return;var btn=this;btn.disabled=true;try{msg.innerHTML='<div class="notice">Salvando pagamento e comprovante...</div>';await savePaymentWithProof(obj,old,E('mp_proof').files&&E('mp_proof').files[0]);cache.cobrancas=null;close();paymentsPage()}catch(e){btn.disabled=false;msg.innerHTML='<div class="notice err">'+esc(e.message)+'</div>'}}
 }
 // Abre o formulário usado pelo administrador para registrar um pagamento.
 function openPayment(r,k){
@@ -249,7 +240,7 @@ async function deleteUploadedProof(path){
 async function savePaymentWithProof(obj,old,file){
  var path=null,previous=old&&old.id?old:null;
  if(previous&&previous.status==='pago'&&obj.status==='pago'&&previous.vencimento&&
-    apartment((cache.imoveis||[]).find(function(im){return im.id===obj.imovel_id})))obj.vencimento=previous.vencimento;
+    previous.imovel_id===obj.imovel_id&&previous.competencia===obj.competencia)obj.vencimento=previous.vencimento;
  if(file){var invalid=proofProblem(file);if(invalid)throw new Error(invalid)}
  try{
   if(file){
@@ -595,7 +586,7 @@ async function contractsPage(){
    var contract=cs.find(function(x){return x.id===button.dataset.contractEdit});
    if(!contract)return;
    await openForm('Contratos',contract);
-   bindContractDay(E('f_imovel_id'),E('f_dia_vencimento'),ims,E('f_status'))
+   bindContractDay(E('f_dia_vencimento'),E('f_status'))
   }
  });
  Array.prototype.forEach.call(C.querySelectorAll('[data-contract-delete]'),function(button){
@@ -616,16 +607,15 @@ async function contractsPage(){
 // Cria um contrato usando o imóvel ocupado e seu inquilino já vinculado.
 function openContractRegistration(ims,inqs){
  var occupied=ims.filter(function(x){return x.inquilino_id});
- document.body.insertAdjacentHTML('beforeend','<div class="modalbg" id="modal"><div class="modal simple-modal"><div class="modalhead"><div><h2>Novo contrato</h2><small>Vincule o contrato a um imóvel ocupado</small></div><button id="closemodal" class="close">×</button></div><div class="modalbody"><div id="formmsg"></div><div class="formgrid"><div class="field full"><span class="lbl">Imóvel *</span><select id="ct_property" class="inp"><option value="">Selecione</option>'+occupied.map(function(im){return '<option value="'+im.id+'">'+esc(im.nome||im.endereco)+'</option>'}).join('')+'</select></div><div class="field full"><span class="lbl">Inquilino</span><input id="ct_tenant" class="inp" disabled placeholder="Selecionado pelo imóvel"></div><div class="field"><span class="lbl">Início do contrato *</span><input id="ct_start" class="inp" type="date"></div><div class="field"><span class="lbl">Término do contrato *</span><input id="ct_end" class="inp" type="date"></div><div class="field"><span class="lbl">Dia do vencimento *</span><input id="ct_due" class="inp" type="number" min="1" max="28" value="10"></div><div class="field"><span class="lbl">Valor do aluguel *</span><input id="ct_rent" class="inp" type="number" min="0" step="0.01"></div><div class="field full"><span class="lbl">Contrato assinado em PDF (opcional)</span><input id="ct_pdf" class="inp" type="file" accept=".pdf,application/pdf"><small>Arquivo privado, máximo 15 MB. Pode ser anexado posteriormente.</small></div></div></div><div class="modalfoot"><button id="cancelmodal" class="btn secondary">Cancelar</button><button id="saveContract" class="btn primary">Salvar contrato</button></div></div></div>');
+ document.body.insertAdjacentHTML('beforeend','<div class="modalbg" id="modal"><div class="modal simple-modal"><div class="modalhead"><div><h2>Novo contrato</h2><small>Vincule o contrato a um imóvel ocupado</small></div><button id="closemodal" class="close">×</button></div><div class="modalbody"><div id="formmsg"></div><div class="formgrid"><div class="field full"><span class="lbl">Imóvel *</span><select id="ct_property" class="inp"><option value="">Selecione</option>'+occupied.map(function(im){return '<option value="'+im.id+'">'+esc(im.nome||im.endereco)+'</option>'}).join('')+'</select></div><div class="field full"><span class="lbl">Inquilino</span><input id="ct_tenant" class="inp" disabled placeholder="Selecionado pelo imóvel"></div><div class="field"><span class="lbl">Início do contrato *</span><input id="ct_start" class="inp" type="date"></div><div class="field"><span class="lbl">Término do contrato *</span><input id="ct_end" class="inp" type="date"></div><div class="field"><span class="lbl">Dia do vencimento *</span><input id="ct_due" class="inp" type="number" value="5" readonly title="O aluguel vence todo dia 5."></div><div class="field"><span class="lbl">Valor do aluguel *</span><input id="ct_rent" class="inp" type="number" min="0" step="0.01"></div><div class="field full"><span class="lbl">Contrato assinado em PDF (opcional)</span><input id="ct_pdf" class="inp" type="file" accept=".pdf,application/pdf"><small>Arquivo privado, máximo 15 MB. Pode ser anexado posteriormente.</small></div></div></div><div class="modalfoot"><button id="cancelmodal" class="btn secondary">Cancelar</button><button id="saveContract" class="btn primary">Salvar contrato</button></div></div></div>');
  function close(){E('modal').remove()}E('closemodal').onclick=E('cancelmodal').onclick=close;
- bindContractDay(E('ct_property'),E('ct_due'),ims);
  E('ct_property').onchange=function(){var im=ims.find(function(x){return x.id===E('ct_property').value}),t=im&&inqs.find(function(x){return x.id===im.inquilino_id});E('ct_tenant').value=t&&t.nome||'';E('ct_rent').value=im&&im.aluguel_base||''};
- E('saveContract').onclick=async function(){var msg=E('formmsg'),im=ims.find(function(x){return x.id===E('ct_property').value}),start=E('ct_start').value,end=E('ct_end').value,rent=Number(E('ct_rent').value||0),due=apartment(im)?5:Number(E('ct_due').value||0);if(!im||!im.inquilino_id||!start||!end||rent<=0||due<1||due>28){msg.innerHTML='<div class="notice err">Preencha imóvel, datas, vencimento e valor do aluguel.</div>';return}if(end<=start){msg.innerHTML='<div class="notice err">A data de término deve ser posterior à data de início.</div>';return}var pdf=E('ct_pdf')&&E('ct_pdf').files&&E('ct_pdf').files[0],api=window.MatosContractFiles;
+ E('saveContract').onclick=async function(){var msg=E('formmsg'),im=ims.find(function(x){return x.id===E('ct_property').value}),start=E('ct_start').value,end=E('ct_end').value,rent=Number(E('ct_rent').value||0),due=5;if(!im||!im.inquilino_id||!start||!end||rent<=0||due<1||due>28){msg.innerHTML='<div class="notice err">Preencha imóvel, datas, vencimento e valor do aluguel.</div>';return}if(end<=start){msg.innerHTML='<div class="notice err">A data de término deve ser posterior à data de início.</div>';return}var pdf=E('ct_pdf')&&E('ct_pdf').files&&E('ct_pdf').files[0],api=window.MatosContractFiles;
  try{
   if(pdf){if(!api)throw new Error('Módulo de contratos em PDF indisponível.');await api.validatePdf(pdf)}
   var saveButton=E('saveContract');if(saveButton)saveButton.disabled=true;
   msg.innerHTML='<div class="notice">Salvando contrato...</div>';
-  var result=await dbInsert('contratos',{imovel_id:im.id,inquilino_id:im.inquilino_id,data_inicio:start,data_fim:end,dia_vencimento:due,aluguel_atual:rent,status:start>new Date().toISOString().slice(0,10)?'futuro':'ativo'});
+  var result=await dbInsert('contratos',{imovel_id:im.id,inquilino_id:im.inquilino_id,data_inicio:start,data_fim:end,dia_vencimento:due,aluguel_atual:rent,status:start>rioBrancoDate()?'futuro':'ativo'});
   var saved=Array.isArray(result)&&result[0];
   if(!saved||!saved.id)throw new Error('O sistema não confirmou o contrato criado. Atualize a lista antes de cadastrar novamente.');
   var failedPdf='';

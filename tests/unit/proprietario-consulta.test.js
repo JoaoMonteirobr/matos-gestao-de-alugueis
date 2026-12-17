@@ -74,7 +74,7 @@ describe('proprietário · consulta geral com telefone e senha', () => {
 
   it('publica os scripts atualizados sem invalidar testes prévios', () => {
     expectAssetAtLeast(index, 'app1.js', '20261123-2');
-    expect(index).toContain('/app3.js?v=20261122-1');
+    expect(index).toContain('/app3.js?v=20261217-1');
     expectAssetAtLeast(index, 'simple-ui.js', '26');
     expectAssetAtLeast(index, 'contact-security.js', '2');
     expectAssetAtLeast(index, 'gastos.js', '2');
