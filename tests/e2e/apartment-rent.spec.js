@@ -5,7 +5,16 @@ test.use({ serviceWorkers: 'block' });
 async function openApplication(page) {
   test.skip(process.env.MATOS_E2E_EXTERNAL === '1', 'Dados isolados para testar a gravação do aluguel.');
   const user = { id: '00000000-0000-4000-8000-000000000111', email: 'teste@example.invalid' };
-  const units = ['Apartamento', 'apartamento', 'loja', 'Apartamento'].map((tipo, index) => ({
+  const units = [
+    'Apartamento',
+    'apartamento',
+    'loja',
+    'Apartamento',
+    'galpao',
+    'Sala comercial',
+    'casa',
+    'outro',
+  ].map((tipo, index) => ({
     id: `i${index}`,
     nome: `Unidade ${index}`,
     tipo,
@@ -77,7 +86,10 @@ test('dia 5 no pagamento mensal, manual e rápido, preservando a quitação ante
   await expect(row(0)).toContainText('atrasado');
   await expect(row(1)).toContainText('05/12/2026');
   await expect(row(1)).toContainText('atrasado');
-  await expect(row(2)).not.toContainText('atrasado');
+  for (const i of [2, 4, 5, 6, 7]) {
+    await expect(row(i)).toContainText('05/12/2026');
+    await expect(row(i)).toContainText('atrasado');
+  }
   await expect(row(3)).toContainText('10/12/2026');
   await expect(row(3)).toContainText('pago');
   await page.locator('#manualPayment').click();
@@ -86,7 +98,9 @@ test('dia 5 no pagamento mensal, manual e rápido, preservando a quitação ante
   await expect(due).toHaveValue('2026-12-05');
   await expect(due).not.toBeEditable();
   await page.locator('#mp_property').selectOption('i2');
-  await expect(due).toBeEditable();
+  await expect(due).not.toBeEditable();
+  await expect(due).toHaveValue('2026-12-05');
+  await expect(page.locator('#mp_tenant')).toHaveValue('p2');
   await page.locator('#mp_tenant').selectOption('p0');
   await expect(page.locator('#mp_property')).toHaveValue('i0');
   await page.locator('#mp_value').fill('300');
@@ -105,7 +119,7 @@ test('dia 5 no pagamento mensal, manual e rápido, preservando a quitação ante
   });
 });
 
-test('dia 5 fixo na criação e edição do contrato, com dia livre ao trocar para loja', async ({ page }) => {
+test('dia 5 fixo na criação e edição do contrato, inclusive ao trocar para loja', async ({ page }) => {
   await openApplication(page);
   await page.evaluate(() => window.goQuick('Contratos'));
   await page.locator('#newContract').click();
@@ -113,8 +127,8 @@ test('dia 5 fixo na criação e edição do contrato, com dia livre ao trocar pa
   await expect(page.locator('#ct_due')).toHaveValue('5');
   await expect(page.locator('#ct_due')).not.toBeEditable();
   await page.locator('#ct_property').selectOption('i2');
-  await expect(page.locator('#ct_due')).toHaveValue('10');
-  await expect(page.locator('#ct_due')).toBeEditable();
+  await expect(page.locator('#ct_due')).toHaveValue('5');
+  await expect(page.locator('#ct_due')).not.toBeEditable();
   await page.locator('#cancelmodal').click();
   await page.locator('[data-contract-edit="c1"]').click();
   await expect(page.locator('#f_dia_vencimento')).toHaveValue('5');
@@ -132,4 +146,33 @@ test('dia 5 ainda está no prazo em Rio Branco após a virada em UTC', async ({ 
   await expect(page.locator('#pay_date')).toHaveValue('2026-12-05');
   await page.locator('#savepay').click();
   await expect(row).toContainText('pago');
+});
+
+test('sala comercial e galpão sem contrato usam o valor da unidade e o dia 5', async ({ page }) => {
+  const data = await openApplication(page);
+  await page.evaluate(() => window.goQuick('Pagamentos'));
+  await page.locator('#manualPayment').click();
+  await page.locator('#mp_tenant').selectOption('p5');
+  await expect(page.locator('#mp_property')).toHaveValue('i5');
+  await expect(page.locator('#mp_due')).toHaveValue('2026-12-05');
+  await page.locator('#mp_value').fill('200');
+  await page.locator('#saveManualPayment').click();
+  await expect(page.locator('#modal')).toHaveCount(0);
+  expect(data.cobrancas.at(-1)).toMatchObject({
+    imovel_id: 'i5',
+    status: 'pendente',
+    vencimento: '2026-12-05',
+    aluguel: 900,
+    contrato_id: null,
+  });
+  await page.locator('#quickPayment').click();
+  await page.locator('#qp_property').selectOption('i4');
+  await page.locator('#saveQuickPayment').click();
+  await expect(page.locator('tr').filter({ hasText: 'Unidade 4' })).toContainText('pago');
+  expect(data.cobrancas.at(-1)).toMatchObject({
+    imovel_id: 'i4',
+    status: 'pago',
+    vencimento: '2026-12-05',
+    contrato_id: null,
+  });
 });
