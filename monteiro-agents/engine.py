@@ -34,12 +34,16 @@ def validate(data):
         if not isinstance(rows, list) or len(rows) > 5000:
             raise ValueError(f"Lista inválida: {section}")
         for row in rows:
-            if not isinstance(row, dict) or set(row) != fields:
+            optional = {"reference_date", "payment_date"} if section == "payments" else set()
+            if not isinstance(row, dict) or not fields <= set(row) <= fields | optional:
                 raise ValueError(f"Campos inválidos em {section}. Use apenas o esquema.")
             if not isinstance(row["id"], str) or not CODE.fullmatch(row["id"]):
                 raise ValueError("Identificador inválido; utilize códigos técnicos.")
             if section == "payments":
                 date.fromisoformat(row["due"])
+                for key in ("reference_date", "payment_date"):
+                    if row.get(key) is not None:
+                        date.fromisoformat(row[key])
                 for key in ("amount_cents", "paid_cents"):
                     if type(row[key]) is not int or not 0 <= row[key] <= 100_000_000_00:
                         raise ValueError("Valores devem ser inteiros em centavos, não negativos.")
