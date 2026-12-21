@@ -30,7 +30,7 @@
   if (typeof document === "undefined") return;
   const allowed = () => typeof session !== "undefined" && session?.access_token &&
     currentRole === "admin" && matosIsSuperAdmin === true &&
-    ["Dashboard","Pagamentos","Contratos","Documentos","Chamados"].includes(page);
+    page === "Supervisor Matos";
   const agents = [
     {label:"Contratos", table:"contratos", fields:"id,status,data_fim,arquivo_url", analyze:rows => contracts(rows,today())},
     {label:"Documentos", table:"documentos", fields:"id,validade,arquivo_path,imovel_id,contrato_id", analyze:rows => documents(rows,today())},
@@ -53,12 +53,12 @@
   function mount() {
     const existing = document.getElementById("central-especialistas");
     if (!allowed()) { existing?.remove(); return; }
-    const content = document.getElementById("content");
+    const content = document.getElementById("matos-supervisor-especialistas");
     if (!content || existing) return;
     const panel = document.createElement("details");
-    panel.id = "central-especialistas"; panel.className = "panel monteiro-central";
-    panel.innerHTML = "<summary><span class='mc-icon' aria-hidden='true'>M</span><span><strong>Agentes especializados</strong><small>Central Monteiro · Consultas de leitura</small></span></summary><div class='rowactions'></div><div aria-live='polite'></div>";
-    content.before(panel);
+    panel.id = "central-especialistas"; panel.className = "panel matos-agent-panel";
+    panel.innerHTML = "<summary><span class='mc-icon' aria-hidden='true'>M</span><span><strong>Agentes especializados</strong><small>Matos · Consultas de leitura</small></span></summary><div class='rowactions'></div><div aria-live='polite'></div>";
+    content.append(panel);
     const buttons = panel.querySelector(".rowactions"), output = panel.querySelector("[aria-live]");
     for (const agent of agents) {
       const button = document.createElement("button");

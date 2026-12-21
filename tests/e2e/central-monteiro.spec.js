@@ -2,11 +2,11 @@ import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 
 test('Central restrita e consulta financeira em telas responsivas', async ({ page }) => {
-  await page.setContent('<main id="content"></main>');
+  await page.setContent('<main id="content"><div id="matos-supervisor-financeiro"></div><div id="matos-supervisor-especialistas"></div></main>');
   await page.addStyleTag({ content: readFileSync('central-agentes.css', 'utf8') });
   await page.evaluate(() => {
     Object.assign(window, {
-      session: { access_token: 'test' }, currentRole: 'admin', matosIsSuperAdmin: true, page: 'Dashboard',
+      session: { access_token: 'test' }, currentRole: 'admin', matosIsSuperAdmin: true, page: 'Supervisor Matos',
       authHeaders: () => ({}),
       request: async (path) => {
         if (path.includes('/rpc/')) return true;
@@ -23,5 +23,5 @@ test('Central restrita e consulta financeira em telas responsivas', async ({ pag
   await page.getByRole('button', { name: 'Conferir' }).click();
   await expect(page.getByText(/1 paga\(s\) ·/)).toBeVisible();
   await page.evaluate(() => { window.matosIsSuperAdmin = false; document.body.append(document.createElement('span')); });
-  await expect(page.locator('.monteiro-central')).toHaveCount(0);
+  await expect(page.locator('.matos-agent-panel')).toHaveCount(0);
 });

@@ -28,7 +28,7 @@
 
   const money = cents => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
   const allowed = () => typeof session !== "undefined" && session?.access_token &&
-    currentRole === "admin" && matosIsSuperAdmin === true && ["Pagamentos", "Cobranças", "Dashboard"].includes(page);
+    currentRole === "admin" && matosIsSuperAdmin === true && page === "Supervisor Matos";
 
   async function readMonth(token, month) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("Selecione uma competência válida.");
@@ -55,14 +55,14 @@
   function mount() {
     const existing = document.getElementById("central-financeiro");
     if (!allowed()) { existing?.remove(); return; }
-    const content = document.getElementById("content");
+    const content = document.getElementById("matos-supervisor-financeiro");
     if (!content || existing) return;
     const panel = document.createElement("details");
     panel.id = "central-financeiro";
-    panel.className = "panel monteiro-central";
-    panel.innerHTML = '<summary><span class="mc-icon" aria-hidden="true">R$</span><span><strong>Conferência financeira</strong><small>Central Monteiro · Cobranças por competência</small></span></summary><form><label>Competência <input type="month" required></label> <button class="btn primary">Conferir</button></form><div aria-live="polite"></div>';
+    panel.className = "panel matos-agent-panel";
+    panel.innerHTML = '<summary><span class="mc-icon" aria-hidden="true">R$</span><span><strong>Conferência financeira</strong><small>Matos · Cobranças por competência</small></span></summary><form><label>Competência <input type="month" required></label> <button class="btn primary">Conferir</button></form><div aria-live="polite"></div>';
     panel.querySelector("input").value = new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Rio_Branco"}).format(new Date()).slice(0,7);
-    content.before(panel);
+    content.append(panel);
     const form = panel.querySelector("form"), output = panel.querySelector("[aria-live]");
     form.onsubmit = async event => {
       event.preventDefault();
@@ -86,7 +86,7 @@
         ];
         for (const line of lines) { const p = document.createElement("p"); p.textContent = line; output.append(p); }
         const save = document.createElement("button");
-        save.type = "button"; save.className = "btn secondary"; save.textContent = "Exportar para a Central local";
+        save.type = "button"; save.className = "btn secondary"; save.textContent = "Exportar dados para análise local";
         save.onclick = () => {
           if (!allowed() || session.access_token !== token) return;
           const today = new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Rio_Branco"}).format(new Date());
