@@ -28,7 +28,7 @@
 
   const money = cents => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
   const allowed = () => typeof session !== "undefined" && session?.access_token &&
-    currentRole === "admin" && matosIsSuperAdmin === true && page === "Cobranças";
+    currentRole === "admin" && matosIsSuperAdmin === true && ["Pagamentos", "Cobranças", "Dashboard"].includes(page);
 
   async function readMonth(token, month) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("Selecione uma competência válida.");
