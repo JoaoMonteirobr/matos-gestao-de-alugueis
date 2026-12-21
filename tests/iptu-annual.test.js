@@ -31,7 +31,7 @@ describe('IPTU anual', () => {
   });
 
   it('carrega a camada anual após o núcleo do app', () => {
-    expect(index).toContain('/iptu-annual.js?v=3');
-    expect(index.indexOf('/iptu-annual.js?v=3')).toBeGreaterThan(index.indexOf('/app3.js'));
+    expect(index).toContain('/iptu-annual.js?v=4');
+    expect(index.indexOf('/iptu-annual.js?v=4')).toBeGreaterThan(index.indexOf('/app3.js'));
   });
 });

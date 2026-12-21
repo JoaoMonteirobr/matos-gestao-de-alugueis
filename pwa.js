@@ -26,7 +26,7 @@ function installHint(){
 }
 async function registerSW(){
  if(!('serviceWorker' in navigator))throw new Error('Service Worker indisponível neste navegador.');
- const reg=await navigator.serviceWorker.register('/sw.js?v=5',{scope:'/'});
+ const reg=await navigator.serviceWorker.register('/sw.js?v=6',{scope:'/'});
  // Aguarda ativação: não força update enquanto o PushManager tenta inscrever.
  await navigator.serviceWorker.ready;
  if(!reg.active)throw new Error('O serviço de notificações ainda está sendo ativado. Reabra o sistema e tente novamente.');
