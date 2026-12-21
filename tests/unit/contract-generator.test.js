@@ -14,7 +14,7 @@ function cpf(base) {
   return s;
 }
 const fixture = () => ({
-  number: '001/2027', ownerName: 'Locador fictício', ownerDoc: cpf('123456789'), ownerQualification: 'qualificação fictícia', ownerPhone: '123',
+  number: '01/2027', ownerName: 'Locador fictício', ownerDoc: cpf('123456789'), ownerQualification: 'qualificação fictícia', ownerPhone: '123',
   tenantName: 'Locatário fictício', tenantDoc: cpf('321654987'), tenantAddress: 'Endereço fictício', tenantPhone: '456', tenantEmail: 'teste@example.com',
   propertyAddress: 'Imóvel fictício', propertyCity: 'Rio Branco/AC', registry: '123', registryOffice: 'Cartório fictício', description: 'Loja fictícia', activity: 'Comércio',
   payee: 'Favorecido fictício', bank: 'Banco', agency: '123', account: '456', pix: 'chave fictícia', witness1: 'Testemunha A', witnessDoc1: cpf('123123123'), witness2: 'Testemunha B', witnessDoc2: cpf('456456456'),
@@ -36,6 +36,16 @@ describe('Gerador 2027', () => {
     expect(result.text).toContain('900,25');
     expect(result.text).not.toMatch(/\{\{\w+\}\}/);
     expect(result.end).toBe('2027-12-31');
+  });
+  it('distingue as regras residenciais de prazo e mantém assinaturas digitais', () => {
+    const short = build({ ...fixture(), modality: 'residencial', activity: '', months: '12' });
+    const long = build({ ...fixture(), modality: 'residencial', activity: '', months: '30', number: '01/2026' });
+    expect(short.text).toContain('DE IMÓVEL RESIDENCIAL');
+    expect(short.text).toContain('art. 47');
+    expect(short.text).not.toContain('arts. 56 e 57');
+    expect(long.text).toContain('art. 46');
+    expect(long.text).toContain('ASSINATURAS DIGITAIS');
+    expect(long.text).not.toContain('atividade comercial');
   });
   it('bloqueia dados incompletos e sobreposição em renovação', () => {
     expect(() => build({ ...fixture(), tenantDoc: '' })).toThrow();

@@ -13,3 +13,5 @@
 .matos-ct-paper{white-space:pre-wrap;overflow-wrap:anywhere;font:400 14px/1.65 Arial,sans-serif;color:#142c3b;background:#fff;border:1px solid #d5e3ea;border-radius:12px;padding:20px}
 .matos-ct-preview{margin-top:24px}
 @media(max-width:600px){.matos-ct-modal .modalbody{padding:12px}.matos-ct-form{grid-template-columns:1fr}.matos-ct-paper{padding:12px}.matos-ct-actions .btn{flex:1}.matos-ct-modal{max-height:calc(100dvh - 10px)}}
+
+.matos-ct-field[hidden]{display:none}.matos-ct-history{display:grid;gap:8px}.matos-ct-history-item{display:grid;grid-template-columns:100px 110px minmax(0,1fr);gap:8px;align-items:center;padding:12px;border:1px solid #dce5ec;border-radius:10px}.matos-ct-history-item small{grid-column:1/-1;color:var(--muted,#526a7b)}@media(max-width:600px){.matos-ct-history-item{grid-template-columns:1fr 1fr}.matos-ct-history-item span:nth-child(3){grid-column:1/-1}}
