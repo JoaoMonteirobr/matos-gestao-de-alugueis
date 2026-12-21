@@ -90,7 +90,7 @@
   if (typeof module !== "undefined" && module.exports) module.exports = { summarize, validDate, dayDiff };
   if (typeof document === "undefined") return;
   const permitted = () => typeof session !== "undefined" && session?.access_token &&
-    currentRole === "admin" && matosIsSuperAdmin === true && page === "Dashboard";
+    currentRole === "admin" && matosIsSuperAdmin === true && page === "Supervisor Matos";
   const definitions = {
     financial: ["cobrancas", "id,status,competencia,vencimento,valor_pago,comprovante_path"],
     contracts: ["contratos", "id,status,data_fim,arquivo_url"],
@@ -184,21 +184,21 @@
     }
   }
   function mount() {
-    let panel = document.getElementById("monteiro-supervisor");
+    let panel = document.getElementById("matos-supervisor");
     if (!permitted()) {
       if (panel || cache || busy) { panel?.remove(); cache = null; generation++; busy = false; activeToken = null; }
       return;
     }
-    const content = document.getElementById("content");
+    const content = document.getElementById("matos-supervisor-overview");
     if (!content) return;
     const token = session.access_token, day = localDay();
     if (busy && activeToken !== token) { generation++; busy = false; activeToken = null; panel?.remove(); panel = null; }
     if (cache && cache.token !== token) { cache = null; generation++; busy = false; panel?.remove(); panel = null; }
     if (!panel) {
-      panel = element("section", "monteiro-supervisor");
-      panel.id = "monteiro-supervisor";
-      panel.innerHTML = '<header class="ms-header"><div><span class="ms-kicker">Central Monteiro</span><h2>Supervisor Central</h2><p>Resumo diário da carteira</p></div><button type="button" class="ms-refresh">Atualizar</button></header><div class="ms-body" aria-live="polite"></div>';
-      (document.getElementById("central-financeiro") || document.getElementById("central-especialistas") || content).before(panel);
+      panel = element("section", "matos-supervisor");
+      panel.id = "matos-supervisor";
+      panel.innerHTML = '<header class="ms-header"><div><span class="ms-kicker">Matos · Gestão de Aluguéis</span><h2>Supervisor Matos</h2><p>Resumo diário da carteira</p></div><button type="button" class="ms-refresh">Atualizar</button></header><div class="ms-body" aria-live="polite"></div>';
+      content.append(panel);
       panel.querySelector(".ms-refresh").onclick = () => { if (!busy && permitted()) refresh(panel, session.access_token, localDay()); };
       if (cache && cache.day === day) render(panel, cache.result, day);
       else { if (busy) { generation++; busy = false; } refresh(panel, token, day); }
