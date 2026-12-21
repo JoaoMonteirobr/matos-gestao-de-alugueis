@@ -9,6 +9,7 @@
   "avatar-admin.css",
   "avatar-admin.js",
   "business-rules.js",
+  "central-especialistas.js",
   "central-financeiro.js",
   "charge-pdf-safe.js",
   "charge-pdf-ui-fix.js",
