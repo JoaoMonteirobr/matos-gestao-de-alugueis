@@ -37,6 +37,7 @@ test('Gerador comercial abre renovação e exporta somente após revisão', asyn
   for (const [key, value] of Object.entries(fields)) await page.locator('[name="' + key + '"]').fill(value);
   await page.locator('.matos-ct-confirm input').check();
   await page.getByRole('button', { name: 'Pré-visualizar minuta' }).click();
+  await expect(page.locator('.matos-ct-status')).toContainText('Confira a minuta');
   await expect(page.locator('.matos-ct-paper')).toContainText('CLÁUSULA 18ª');
   await expect(page.getByRole('button', { name: 'Baixar Word' })).toBeDisabled();
   const year = await page.locator('[name="numberYear"]').inputValue();

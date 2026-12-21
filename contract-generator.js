@@ -96,6 +96,11 @@ async function pdf(result){
  const pages=p.getNumberOfPages();for(let n=1;n<=pages;n++){p.setPage(n);p.setFontSize(9);p.setFont("helvetica","normal");p.text("MATOS | Minuta para revisão  •  "+n+"/"+pages,20,289)}
  return p.output("blob")
 }
+function newRequestId(){
+ if(typeof crypto.randomUUID==="function")return crypto.randomUUID();
+ const bytes=crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
+ const hex=Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");return hex.slice(0,8)+"-"+hex.slice(8,12)+"-"+hex.slice(12,16)+"-"+hex.slice(16,20)+"-"+hex.slice(20);
+}
 async function open(previous){
  if(!authorized()||document.getElementById("matos-contract-generator"))return;
  const token=session.access_token;const still=()=>authorized()&&session.access_token===token;
@@ -141,7 +146,7 @@ async function open(previous){
   form.onsubmit=e=>{e.preventDefault();if(!still()||reserving||reserved)return;try{const im=properties.find(x=>x.id===selects.property.value),t=tenants.find(x=>x.id===selects.tenant.value);if(!im||!t)throw new Error("Selecione imóvel e inquilino cadastrados.");if(/apartamento|casa|residencial/i.test(im.tipo||"")&&mode.value==="comercial")throw new Error("O imóvel está cadastrado como residencial. Confira a modalidade.");if(/loja|sala comercial|galpão/i.test(im.tipo||"")&&mode.value==="residencial")throw new Error("O imóvel está cadastrado como comercial. Confira a modalidade.");
    if(previous&&!validDate(previous.data_fim))throw new Error("Confira o término do contrato anterior no cadastro antes de renovar.");
    const draft={...Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value])),number:"A atribuir",modality:mode.value,tenantName:t.nome,tenantDoc:t.cpf_cnpj,previousEnd:previous?.data_fim||""};
-   result=build(draft);const requestId=crypto.randomUUID();const requestedYear=Number(year.value);
+   result=build(draft);const requestId=newRequestId();const requestedYear=Number(year.value);
    output.replaceChildren(node("h3","","Prévia da minuta"),node("p","","Confira todo o texto antes de exportar. A minuta não cria nem modifica cadastro."));
    const paper=node("pre","matos-ct-paper",result.text);output.append(paper);const bar=node("div","matos-ct-actions");
    const reserve=node("button","btn primary","Reservar número e liberar arquivos");reserve.type="button";bar.append(reserve);
