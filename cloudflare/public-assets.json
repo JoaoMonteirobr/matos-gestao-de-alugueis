@@ -16,6 +16,8 @@
   "charge-pdf-ui-fix.js",
   "charge-pdf-ui.css",
   "contact-security.js",
+  "contract-generator.css",
+  "contract-generator.js",
   "contract-pdfs.js",
   "enhancements.js",
   "firebase-config.js",
