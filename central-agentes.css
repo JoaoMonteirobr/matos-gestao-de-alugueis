@@ -1,0 +1,18 @@
+.monteiro-central{margin:0 0 14px;border:1px solid #cbddea;border-radius:16px;overflow:hidden;padding:0;background:var(--surface,#fff);box-shadow:0 4px 16px rgba(15,49,76,.07)}
+.monteiro-central>summary{display:flex;align-items:center;gap:12px;cursor:pointer;padding:14px 16px;list-style:none;background:linear-gradient(110deg,#e8f3f6,#f8fafc);color:#153e54}
+.monteiro-central>summary::-webkit-details-marker{display:none}
+.monteiro-central>summary::after{content:"+";margin-left:auto;font-size:22px;font-weight:500}
+.monteiro-central[open]>summary::after{content:"−"}
+.monteiro-central .mc-icon{display:grid;place-items:center;flex:none;width:38px;height:38px;border-radius:11px;background:#16495b;color:#f4df9b;font-size:15px;font-weight:700}
+.monteiro-central strong,.monteiro-central small{display:block}
+.monteiro-central strong{font-size:15px;line-height:1.35}
+.monteiro-central small{font-size:12px;color:#476378;line-height:1.4;margin-top:2px}
+.monteiro-central>form,.monteiro-central>.rowactions,.monteiro-central>[aria-live]{padding:0 16px}
+.monteiro-central>form,.monteiro-central>.rowactions{display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin:14px 0}
+.monteiro-central label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:inherit}
+.monteiro-central input{border:1px solid #b9cbd9;border-radius:9px;padding:9px 12px;color:inherit;background:var(--surface,#fff);font:inherit}
+.monteiro-central [aria-live]:not(:empty){padding:12px 16px 16px;border-top:1px solid #dce7ef}
+.monteiro-central [aria-live] p{margin:0 0 6px;padding:9px 11px;border-radius:8px;background:#f0f5f8;color:#25455c;font-size:13px;line-height:1.45}
+.monteiro-central :focus-visible{outline:3px solid #2187a1;outline-offset:2px}
+.monteiro-central button:disabled{opacity:.65;cursor:wait}
+@media(max-width:560px){.monteiro-central>summary{padding:11px 12px;gap:9px}.monteiro-central>form,.monteiro-central>.rowactions,.monteiro-central>[aria-live]{padding-left:12px;padding-right:12px}.monteiro-central>form .btn{min-height:40px}}
