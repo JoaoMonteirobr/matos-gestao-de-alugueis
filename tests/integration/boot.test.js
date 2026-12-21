@@ -9,4 +9,17 @@ describe('application shell', () => {
     expect(html).toContain('/motion-system.js');
     expect(html).toContain('manifest.webmanifest');
   });
+  test('does not expose retired generator assets and preserves contract documents', () => {
+    const root = process.cwd();
+    const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+    const assets = JSON.parse(fs.readFileSync(path.join(root, 'cloudflare/public-assets.json'), 'utf8'));
+    for (const asset of ['contract-generator.js', 'contract-generator.css', 'logo-casa-matos.png']) {
+      expect(html).not.toContain(asset);
+      expect(assets).not.toContain(asset);
+      expect(fs.existsSync(path.join(root, asset))).toBe(false);
+    }
+    expect(html).toContain('/contract-pdfs.js');
+    expect(assets).toContain('contract-pdfs.js');
+    expect(fs.existsSync(path.join(root, 'contract-pdfs.js'))).toBe(true);
+  });
 });

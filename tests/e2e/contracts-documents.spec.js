@@ -91,6 +91,9 @@ test('administrador anexa PDF e exclusão não apaga contrato com documento',asy
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  const state=await openContracts(page);
  await expect(page.getByRole('button',{name:'Anexar PDF'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Gerar contrato',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Histórico de numeração',exact:true})).toHaveCount(0);
+ await expect(page.locator('#matos-contract-generator')).toHaveCount(0);
  await page.locator('[data-contract-file]').setInputFiles(samplePdf);
  await expect(page.getByRole('button',{name:'Ver PDF',exact:true})).toBeVisible();
  expect(state.counts().uploads).toBe(1);

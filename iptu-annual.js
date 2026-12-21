@@ -2,7 +2,6 @@
 'use strict';
 var currentYear=new Date().getFullYear();
 function yearOptions(){var a=[];for(var y=currentYear+2;y>=currentYear-10;y--)a.push(String(y));return a.join('|')}
-function isPending(v){return v==='em_aberto'||v==='pendente'}
 function iptuStatus(v){return v==='pago'?'<span class="badge green">Pago</span>':'<span class="badge yellow">Pendente</span>'}
 
 /* Uma única fonte de verdade: os lançamentos anuais ficam na tabela IPTU. */

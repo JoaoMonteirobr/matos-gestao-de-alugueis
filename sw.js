@@ -13,7 +13,7 @@ const firebaseConfig = {
 
 firebase.initializeApp(firebaseConfig);
 const messaging = firebase.messaging();
-const CACHE = 'matos-public-shell-v6';
+const CACHE = 'matos-public-shell-v7';
 const SHELL = ['/', '/index.html', '/style.css'];
 const PUBLIC_DESTINATIONS = new Set(['document', 'style', 'script', 'image', 'font', 'manifest']);
 const PRIVATE_PATH_PREFIXES = ['/auth/', '/rest/', '/storage/', '/functions/'];
