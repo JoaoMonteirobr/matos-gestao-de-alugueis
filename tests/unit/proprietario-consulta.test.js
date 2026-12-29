@@ -21,7 +21,7 @@ describe('proprietário · consulta geral com telefone e senha', () => {
     expect(secureUi).toContain('login:email,password:pw');
     expect(login).toContain('normalizeBrazilPhone');
     expect(login).toContain("eq('telefone_login', phone)");
-    expect(login).toContain("eq('role', 'proprietario_consulta')");
+    expect(login).toContain("in('role', ['proprietario_consulta', 'admin'])");
     expect(login).toContain("authClient.auth.signInWithPassword({ email: resolvedEmail, password })");
     expect(login).toContain('ACCOUNT_MAX_ATTEMPTS = 5');
     expect(login).toContain('IP_MAX_ATTEMPTS = 20');

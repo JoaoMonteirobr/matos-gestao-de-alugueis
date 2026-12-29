@@ -90,7 +90,8 @@ test('administrador operacional: cadastro e pagamentos sem gerenciamento, logins
  await expect(page.locator('.side [data-page="Relatórios"]')).toHaveCount(1);
  await expect(page.locator('.side [data-page="Acessos"]')).toHaveCount(0);
  await expect(page.locator('.side [data-page="Configurações"]')).toHaveCount(0);
- await expect(page.locator('.side [data-page="Contratos"]')).toHaveCount(0);
+ await expect(page.locator('.side [data-page="Contratos"]')).toHaveCount(1);
+ expect(await page.locator('.side .nav[data-page]').evaluateAll(links=>links.map(el=>el.dataset.page))).toEqual(['Dashboard','Cadastros','Inquilinos','Contratos','Pagamentos','IPTU','Financeiro','Gastos','Relatórios','Alertas','Repasse à gestão']);
  await expect(page.locator('.action-panel button')).toHaveCount(2);
  await expect(page.locator('#notify_count')).toHaveText('1');
  await page.locator('#notify_bell').click();

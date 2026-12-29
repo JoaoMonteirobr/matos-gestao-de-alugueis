@@ -139,7 +139,7 @@ Deno.serve(async (req: Request) => {
   let resolvedEmail = identifier;
   let phoneOwnerId: string | null = null;
   if (phone) {
-    const ownerProfile = await db.from('perfis').select('user_id').eq('role', 'proprietario_consulta')
+    const ownerProfile = await db.from('perfis').select('user_id').in('role', ['proprietario_consulta', 'admin'])
       .eq('telefone_login', phone).maybeSingle();
     if (ownerProfile.error) return json(req, { error: 'login_security_unavailable' }, 503);
     phoneOwnerId = ownerProfile.data?.user_id || null;

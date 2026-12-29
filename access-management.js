@@ -61,19 +61,26 @@ function manageButton(action,label,uid){
   return '<button type="button" class="access-action access-action-'+action+'" data-access-'+action+'="'+esc(uid)+'">'+label+'</button>'
 }
 function accessCard(a){
-  var protectedAdmin=a.role==='admin'||a.gerenciavel===false,contact=a.role==='proprietario_consulta'?formattedPhone(a.telefone_login):a.email||'E-mail não informado';
+  var protectedAdmin=a.role==='admin'||a.gerenciavel===false,contact=a.telefone_login?formattedPhone(a.telefone_login):a.email||'E-mail não informado';
+  var canResetAdmin=adminPasswordAllowed(a);
+  var label=a.role==='admin'&&a.user_id===session.user?.id?'Superadministrador':ROLES[a.role]||a.role;
   return '<article class="access-user-card" data-access-record="'+esc(a.user_id)+'">'
     +'<div class="access-user-main"><div class="access-avatar">'+esc((a.nome||'U').slice(0,1).toUpperCase())+'</div>'
     +'<div class="access-user-identity"><h4>'+esc(a.nome||'Sem nome')+'</h4><p>'+esc(contact)+'</p></div>'
-    +'<span class="access-role-tag'+(a.role==='admin'?' is-admin':'')+'">'+esc(ROLES[a.role]||a.role)+'</span></div>'
+    +'<span class="access-role-tag'+(a.role==='admin'?' is-admin':'')+'">'+esc(label)+'</span></div>'
     +'<div class="access-user-meta"><span><b>Vínculo:</b> '+esc(a.role==='admin'?'Conta administrativa':linkedName(a))+'</span>'
     +'<span><b>Último acesso:</b> '+esc(dateAccess(a.ultimo_login))+'</span></div>'
-    +(protectedAdmin?'<div class="access-protected"><span aria-hidden="true">◈</span> Conta administrativa protegida contra alteração e exclusão nesta tela</div>'
+    +(canResetAdmin?'<div class="access-user-actions">'+manageButton('password','Alterar senha',a.user_id)+'</div>'
+    :protectedAdmin?'<div class="access-protected"><span aria-hidden="true">◈</span> Conta administrativa protegida contra alteração e exclusão nesta tela</div>'
     :'<div class="access-user-actions">'
       +manageButton('edit','Editar',a.user_id)
       +manageButton('password','Alterar senha',a.user_id)
       +manageButton('delete','Excluir',a.user_id)
     +'</div>')+'</article>'
+}
+function adminPasswordAllowed(a){
+  return matosIsSuperAdmin===true&&a.role==='admin'&&a.pode_redefinir_admin===true&&
+    !!session?.user?.id&&a.user_id!==session.user.id
 }
 async function listAccounts(){
   // Sempre busca vínculos novamente para mostrar proprietários recém-cadastrados.
@@ -100,7 +107,12 @@ function bindAccountActions(){
         if(!matosIsSuperAdmin)return;
         var id=el.getAttribute('data-access-'+action);
         var account=accessState.accounts.find(function(a){return a.user_id===id});
-        if(!account||account.role==='admin'||!account.gerenciavel)return;
+        if(!account)return;
+        if(account.role==='admin'){
+          if(action==='password'&&adminPasswordAllowed(account))showPassword(account);
+          return
+        }
+        if(!account.gerenciavel)return;
         if(action==='edit')showEdit(account);
         if(action==='password')showPassword(account);
         if(action==='delete')showDelete(account);
@@ -163,14 +175,14 @@ async function accessPage(){
     E('accessRetry').onclick=function(){accessPage()};return
   }
   C.innerHTML='<div class="access-management">'
-   +'<div class="access-title"><div><h2>Gerenciamento de acessos</h2><p>Cadastre proprietários e inquilinos, ajuste permissões, altere senhas e exclua contas.</p></div><span class="access-admin-only">Área restrita ao administrador</span></div>'
+   +'<div class="access-title"><div><h2>Gerenciamento de acessos</h2><p>Cadastre proprietários e inquilinos, ajuste permissões, altere senhas e exclua contas.</p></div><span class="access-admin-only">Área exclusiva do superadministrador</span></div>'
    +accessOverview()
    +'<div class="access-columns">'+accessForm()
    +'<section class="panel access-list-panel"><div class="access-panel-head"><div><h3>Contas cadastradas</h3><p>Gerencie uma conta sem alterar os dados dos imóveis ou dos contratos.</p></div><span class="access-count">'+accessState.accounts.length+'</span></div>'
    +'<label class="access-search-label" for="accessSearch">Pesquisar acesso</label>'
    +'<input id="accessSearch" class="inp access-search" type="search" autocomplete="off" placeholder="Nome, perfil, vínculo, telefone ou e-mail" value="'+esc(accessState.query)+'">'
    +'<div id="accessList" class="access-account-list"></div></section></div>'
-   +'<p class="access-footnote">A exclusão remove a conta de login, não o cadastro do proprietário ou do inquilino. As contas administrativas são protegidas nesta seção.</p></div>';
+   +'<p class="access-footnote">A exclusão remove a conta de login, não o cadastro do proprietário ou do inquilino. Somente o superadministrador pode redefinir senhas administrativas. Para trocar a sua, acesse Meu perfil.</p></div>';
   setRoleFields('newAccess',false);
   E('newAccessRole').onchange=function(){setRoleFields('newAccess',false);E('newAccessName').value='';E('newAccessPhone').value=''};
   E('newAccessLink').onchange=function(){setPersonFields('newAccess',true)};
@@ -284,19 +296,35 @@ function passwordFields(prefix){
     +'<small>A nova senha deve ter pelo menos 12 caracteres. A senha anterior não pode ser consultada.</small></div>'
 }
 function showPassword(a){
+  var admin=a.role==='admin';
+  if(admin&&!adminPasswordAllowed(a))return;
   var modal=openDialog('<section class="modal access-dialog" role="dialog" aria-modal="true" aria-labelledby="passAccessTitle">'
     +'<div class="modalhead"><div><h2 id="passAccessTitle">Alterar senha</h2><small>'+esc(a.nome||'Conta')+'</small></div><button type="button" class="close" data-access-close>×</button></div>'
     +'<div class="modalbody"><p class="access-panel-hint">A senha antiga será substituída. A pessoa deverá usar a nova senha no próximo login.</p>'
-    +passwordFields('accessReset')+'<div id="accessResetMessage" role="status" aria-live="polite"></div></div>'
+    +passwordFields('accessReset')
+    +(admin?'<div class="field"><label class="lbl" for="accessResetAgain">Confirme a nova senha do administrador</label><input class="inp" id="accessResetAgain" type="password" autocomplete="new-password" maxlength="128"><small>Use maiúscula, minúscula, número e símbolo.</small></div>':'')
+    +'<div id="accessResetMessage" role="status" aria-live="polite"></div></div>'
     +'<div class="modalfoot"><button type="button" class="btn secondary" data-access-close>Cancelar</button><button type="button" class="btn primary" id="accessResetSave">Salvar nova senha</button></div></section>');
-  E('accessResetGenerate').onclick=function(){E('accessResetInput').value=passwordStrong()};
+  E('accessResetGenerate').onclick=function(){
+    var next=passwordStrong();
+    if(admin){
+      while(!window.MatosMasterSecurity.validPassword(next))next=passwordStrong();
+      E('accessResetAgain').value=next
+    }
+    E('accessResetInput').value=next
+  };
   E('accessResetToggle').onclick=function(){var input=E('accessResetInput');input.type=input.type==='password'?'text':'password';this.textContent=input.type==='password'?'Mostrar':'Ocultar'};
   E('accessResetSave').onclick=async function(){
     var password=E('accessResetInput').value,msg=E('accessResetMessage'),btn=this;
     if(password.length<12||password.length>128){message(msg,'A senha precisa ter entre 12 e 128 caracteres.','error');return}
+    if(admin){
+      if(!adminPasswordAllowed(a))return;
+      if(!window.MatosMasterSecurity.validPassword(password)){message(msg,'Use maiúscula, minúscula, número e símbolo.','error');return}
+      if(password!==E('accessResetAgain').value){message(msg,'As senhas não coincidem.','error');return}
+    }
     btn.disabled=true;message(msg,'Atualizando senha...','info');
     try{
-      var result=await accessRpc({action:'reset_password',user_id:a.user_id,password:password});
+      var result=await accessRpc({action:admin?'reset_admin_password':'reset_password',user_id:a.user_id,password:password});
       if(!result||!result.ok)throw new Error('O servidor não confirmou a alteração da senha.');
       E('accessResetInput').value='';
       accessState.feedback='Senha de '+(a.nome||'conta')+' alterada. Entregue a senha por um canal seguro.';
