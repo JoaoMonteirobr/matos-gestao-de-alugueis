@@ -747,3 +747,45 @@ test('início da comissão separa valores anteriores e protege a confirmação e
   await expect(page.locator('#managementFeePending')).toHaveText(/R\$\s*0,00/);
   expect(saved.map(x => x.id).sort()).toEqual(['other', 'start']);
 });
+
+test('carteiras separam painel, relatório, anexos e exportação na competência escolhida', async ({ page }) => {
+  const im = { ...DB.imoveis[0], proprietario_id: OWNER_ID };
+  const other = { ...im, id: 'other-unit', nome: 'Loja da praça', proprietario_id: 'second-owner',
+    inquilino_id: 'second-tenant', aluguel_base: 890 };
+  const payment = { ...DB.cobrancas[0], comprovante_path: 'private-a.pdf' };
+  await openAccount(page, 'admin', true, null, {
+    imoveis: [im, other],
+    inquilinos: [...DB.inquilinos, { id: 'second-tenant', nome: 'Locatário B', status: 'ativo' }],
+    cobrancas: [payment, { ...payment, id: 'payment-b', contrato_id: null, imovel_id: other.id,
+      inquilino_id: 'second-tenant', valor_pago: 200, status: 'pendente', comprovante_path: 'private-b.pdf' }],
+  });
+  await page.route('**/rest/v1/proprietarios*', route => route.fulfill({
+    headers: { 'access-control-allow-origin': '*' },
+    json: [{ id: OWNER_ID, nome: 'Carteira Alfa' }, { id: 'second-owner', nome: 'Carteira Beta' }],
+  }));
+  await page.evaluate(() => { window._simpleMonth = '2026-11'; window.goQuick('Dashboard'); });
+  await page.locator('[data-portfolio-owner="second-owner"]').filter({ hasText: 'Carteira Beta' }).click();
+  await expect(page.locator('.owner-current')).toContainText('Carteira Beta · 1 imóvel');
+  await expect(page.locator('.simple-cards')).toContainText('690,00');
+  await expect(page.locator('.simple-cards')).not.toContainText('3.800,00');
+  await page.locator('[data-owner-report]').filter({ hasText: 'Relatório mensal' }).click();
+  await expect(page.locator('#simpleReportMonth')).toHaveValue('2026-11');
+  await expect(page.locator('.owner-current')).toContainText('Carteira Beta');
+  await expect(page.locator('.report-table tbody')).toHaveCount(2);
+  await expect(page.locator('.report-section').filter({ hasText: 'José da Silva' })).toHaveCount(0);
+  await expect(page.locator('.proof-gallery-card')).toHaveCount(1);
+  await expect(page.locator('.proof-gallery-card')).toContainText('Locatário B');
+  await page.evaluate(() => {
+    window.MatosMonthlyReport.export = async (month, rows, progress, options) => {
+      window.ownerExport = [month, options.owner, rows.map(r => r.charge.comprovante_path)];
+      return { paginas: 1, anexos: 1 };
+    };
+  });
+  await page.locator('#simplePrintCompact').click();
+  expect(await page.evaluate(() => window.ownerExport)).toEqual(['2026-11', 'Carteira Beta', ['private-b.pdf']]);
+  await page.locator('[data-portfolio-owner="all"]').click();
+  await expect(page.locator('.owner-current')).toContainText('Todos os proprietários · 2 imóveis');
+  await expect(page.locator('.proof-gallery-card')).toHaveCount(2);
+  await expect(page.locator('.report-table .portfolio-owner-tag')).toHaveCount(2);
+  expect(await page.locator('.owner-scope').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+});

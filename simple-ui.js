@@ -80,8 +80,8 @@ async function ledgerData(k){
  await Promise.all(['contratos','cobrancas','imoveis','inquilinos'].map(dbGet));
  return buildLedger(cache.contratos||[],cache.cobrancas||[],cache.imoveis||[],cache.inquilinos||[],k)
 }
-function overview2026(){
- var charges=cache.cobrancas||[],contracts=cache.contratos||[],ims=cache.imoveis||[],inqs=cache.inquilinos||[];
+function overview2026(scope){
+ var {charges,contracts,ims,tenants:inqs}=scope;
  var previous=charges.filter(function(c){var month=String(c.competencia||'').slice(0,7);return month>='2026-01'&&month<='2026-10'&&c.status==='pago'});
  var received=previous.reduce(function(sum,c){return sum+Number(c.valor_pago||0)},0);
  var november=buildLedger(contracts,charges,ims,inqs,'2026-11');
@@ -665,11 +665,89 @@ function bindIptuDashboardCard(records){
 // DASHBOARD
 // =====================================================
 // Resume pagamentos, pendências, chamados e contratos próximos do término.
+// Dashboard e Relatórios compartilham a seleção apenas na sessão atual.
+var ownerSelection={user:null,role:null,key:'all'},portfolioRequest=0;
+function ownerKey(im){return im&&im.proprietario_id||'unlinked'}
+function ownerTag(name){return name?'<small class="portfolio-owner-tag">'+esc(name)+'</small>':''}
+async function ownerPanelData(k,screen){
+ var requestId=++portfolioRequest,role=currentRole,user=session&&session.user&&session.user.id,content=E('content');
+ var canRead=role==='admin'||role==='proprietario'||role==='proprietario_consulta';
+ if(!user||!content)return;
+ function valid(){return session&&session.user&&session.user.id===user&&currentRole===role&&page===screen&&requestId===portfolioRequest&&E('content')===content}
+ if(ownerSelection.user!==user||ownerSelection.role!==role)ownerSelection={user,role,key:'all'};
+ var datasets;
+ try{
+  datasets=await Promise.all([
+   dbGet('imoveis'),dbGet('contratos'),dbGet('cobrancas'),dbGet('inquilinos'),
+   canRead?request('/rest/v1/proprietarios?select=id,nome&order=nome.asc',{headers:authHeaders(session.access_token)}):[],
+   screen==='Dashboard'?dbGet('manutencoes'):[],screen==='Dashboard'?dbGet('iptu'):[]
+  ])
+ }catch(error){
+  if(valid())content.innerHTML='<div class="notice err">Não foi possível carregar esta carteira. '+esc(error.message)+'</div>';
+  return
+ }
+ if(!valid())return;
+ var [ims,contracts,charges,tenants,owners,maintenance,iptu]=datasets;
+ var names=new Map(owners.map(o=>[o.id,o.nome])),properties=new Map(ims.map(im=>[im.id,im]));
+ var contractProperties=new Map(contracts.map(c=>[c.id,c.imovel_id]));
+ var groups=new Map();
+ function register(im){
+  var key=ownerKey(im);
+  if(!groups.has(key))groups.set(key,{key,name:!canRead?'Meus imóveis':key==='unlinked'?'Sem proprietário vinculado':names.get(key)||'Proprietário não identificado',count:0,received:0});
+  return groups.get(key)
+ }
+ ims.forEach(im=>register(im).count++);
+ var ledger=buildLedger(contracts,charges,ims,tenants,k);
+ ledger.forEach(r=>{
+  var group=register(r.property);
+  group.received+=r.paid;
+  r.ownerKey=group.key;
+  r.ownerName=canRead?group.name:''
+ });
+ var choices=Array.from(groups.values()).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
+ var all={key:'all',name:'Todos os proprietários',count:ims.length,received:ledger.reduce((n,r)=>n+r.paid,0)};
+ if(choices.length>1)choices.unshift(all);
+ var selected=groups.get(canRead?ownerSelection.key:'all')||choices[0]||{...all,name:'Nenhum imóvel disponível'};
+ var key=selected.key;
+ function includes(record){
+  if(key==='all')return true;
+  var property=properties.get(record.imovel_id||contractProperties.get(record.contrato_id));
+  return ownerKey(property)===key
+ }
+ var rows=ledger.filter(r=>key==='all'||r.ownerKey===key);
+ function count(n){return n+(n===1?' imóvel':' imóveis')}
+ var selector=canRead&&choices.length>1?'<div class="owner-switch" role="group" aria-label="Filtrar por proprietário">'+choices.map(o=>
+  '<button type="button" data-portfolio-owner="'+esc(o.key)+'" aria-pressed="'+(key===o.key)+'"><strong>'+esc(o.name)+'</strong><span>'+count(o.count)+' · Recebido '+money(o.received)+'</span></button>'
+ ).join('')+'</div>':'';
+ var title=(key==='all'?'Todos os proprietários':selected.name)+' · '+count(selected.count);
+ var header=canRead?'<section class="owner-scope">'+selector+'<div class="owner-current"><span>'+(key==='all'?'Consolidado':'Proprietário')+'</span><strong>'+esc(title)+'</strong><small>Competência de '+esc(feePeriod(k))+'</small></div></section>':'';
+ function bind(){
+  content.querySelectorAll('[data-portfolio-owner]').forEach(b=>b.onclick=function(){
+   if(!valid()||this.dataset.portfolioOwner===key)return;
+   ownerSelection.key=this.dataset.portfolioOwner;
+   content.innerHTML='<div class="panel" role="status">Atualizando carteira…</div>';
+   if(screen==='Dashboard')simpleDash();else simpleReports()
+  })
+ }
+ return {key,name:selected.name,header,rows,bind,includes,tenants,properties,valid,
+  ims:ims.filter(im=>key==='all'||ownerKey(im)===key),contracts:contracts.filter(includes),
+  charges:charges.filter(includes),maintenance:maintenance.filter(includes),iptu:iptu.filter(includes),
+  nameFor:im=>canRead?groups.get(ownerKey(im))?.name||'':''}
+}
+
 async function simpleDash(){
- var k=window._simpleMonth||isoMonth(),datasets=await Promise.all([ledgerData(k),dbGet('manutencoes'),dbGet('iptu')]),rows=datasets[0],maint=datasets[1],annualIptu=datasets[2],open=(maint||[]).filter(function(x){return ['concluido','cancelado'].indexOf(x.status)<0}).length,contracts=cache.contratos||[],ims=cache.imoveis||[],inqs=cache.inquilinos||[],ending=contracts.filter(function(x){var d=daysUntil(x.data_fim);return x.status==='ativo'&&d>=0&&d<=60}).sort(function(a,b){return String(a.data_fim).localeCompare(String(b.data_fim))});window._simpleMonth=k;
- var dashboardActions=(currentRole==='admin'?'<button onclick="goQuick(\'Pagamentos\')"><b>Informar pagamento</b><span>Registrar recebimento de aluguel</span></button>':'')+(matosIsSuperAdmin?'<button onclick="goQuick(\'IPTU\')"><b>IPTU</b><span>Valores e referências anuais</span></button><button onclick="goQuick(\'Chamados\')"><b>Chamados <em>'+open+'</em></b><span>Acompanhar solicitações dos inquilinos</span></button>':'')+'<button onclick="goQuick(\'Relatórios\')"><b>Relatório mensal</b><span>Pagos e pendentes para cobrança</span></button>';
- E('content').innerHTML='<div class="simple-toolbar"><div><h2>Visão geral</h2><p>Acompanhe recebimentos, pendências e operação em um único lugar.</p></div>'+monthPicker('dashMonth',k)+'</div>'+summaryCards(rows)+overview2026()+iptuDashboardCard(annualIptu)+'<div class="simple-grid"><div class="panel simple-panel"><div class="panel-title"><h3>Pendências que precisam de atenção</h3>'+(currentRole==='admin'?'<button class="linkmini" onclick="goQuick(\'Pagamentos\')">Ver pagamentos →</button>':'<button class="linkmini" onclick="goQuick(\'Relatórios\')">Ver relatório →</button>')+'</div><div class="tablewrap"><table class="table"><thead><tr><th>Inquilino</th><th>Imóvel</th><th>Vencimento</th><th>Pendente</th></tr></thead><tbody>'+rows.filter(function(r){return r.status==='pendente'}).slice(0,8).map(function(r){return '<tr><td>'+esc(r.tenant&&r.tenant.nome||'—')+'</td><td>'+esc(r.property&&r.property.nome||'—')+'</td><td>'+dateBR(r.due)+'</td><td><b>'+money(r.pending)+'</b></td></tr>'}).join('')+'</tbody></table></div></div><div class="panel simple-panel action-panel"><h3>Operação</h3>'+dashboardActions+'</div></div>';
- E('content').insertAdjacentHTML('beforeend','<div class="panel simple-panel contract-dashboard"><div class="panel-title"><h3>Contratos próximos do término</h3>'+(matosIsSuperAdmin?'<button class="linkmini" onclick="goQuick(\'Contratos\')">Ver contratos →</button>':'<button class="linkmini" onclick="goQuick(\'Relatórios\')">Ver relatório →</button>')+'</div><p class="muted">Avisos exibidos com 60 dias de antecedência.</p><div class="tablewrap"><table class="table"><thead><tr><th>Imóvel</th><th>Inquilino</th><th>Término</th><th>Prazo</th></tr></thead><tbody>'+(ending.map(function(ct){var im=ims.find(function(x){return x.id===ct.imovel_id}),t=inqs.find(function(x){return x.id===ct.inquilino_id}),d=daysUntil(ct.data_fim);return '<tr><td>'+esc(im&&im.nome||'—')+'</td><td>'+esc(t&&t.nome||'—')+'</td><td><b>'+dateBR(ct.data_fim)+'</b></td><td><span class="badge yellow">'+d+' dias</span></td></tr>'}).join('')||'<tr><td colspan="4" class="empty">Nenhum contrato termina nos próximos 60 dias.</td></tr>')+'</tbody></table></div></div>');E('dashMonth').onchange=function(){window._simpleMonth=this.value;simpleDash()};bindIptuDashboardCard(annualIptu)
+ var k=window._simpleMonth||isoMonth(),scope=await ownerPanelData(k,'Dashboard');
+ if(!scope)return;
+ var {rows,maintenance:maint,iptu:annualIptu,contracts,ims,tenants:inqs}=scope;
+ var open=(maint||[]).filter(function(x){return ['concluido','cancelado'].indexOf(x.status)<0}).length,ending=contracts.filter(function(x){var d=daysUntil(x.data_fim);return x.status==='ativo'&&d>=0&&d<=60}).sort(function(a,b){return String(a.data_fim).localeCompare(String(b.data_fim))});window._simpleMonth=k;
+ var dashboardActions=(currentRole==='admin'?'<button onclick="goQuick(\'Pagamentos\')"><b>Informar pagamento</b><span>Registrar recebimento de aluguel</span></button>':'')+(matosIsSuperAdmin?'<button onclick="goQuick(\'IPTU\')"><b>IPTU</b><span>Valores e referências anuais</span></button><button onclick="goQuick(\'Chamados\')"><b>Chamados <em>'+open+'</em></b><span>Acompanhar solicitações dos inquilinos</span></button>':'')+'<button data-owner-report><b>Relatório mensal</b><span>Pagos e pendentes para cobrança</span></button>';
+ E('content').innerHTML=scope.header+'<div class="simple-toolbar"><div><h2>Visão geral</h2><p>Valores por competência do aluguel.</p></div>'+monthPicker('dashMonth',k)+'</div>'+summaryCards(rows)+overview2026(scope)+iptuDashboardCard(annualIptu)+'<div class="simple-grid"><div class="panel simple-panel"><div class="panel-title"><h3>Pendências que precisam de atenção</h3>'+(currentRole==='admin'?'<button class="linkmini" onclick="goQuick(\'Pagamentos\')">Ver pagamentos →</button>':'<button class="linkmini" data-owner-report>Ver relatório →</button>')+'</div><div class="tablewrap"><table class="table"><thead><tr><th>Inquilino</th><th>Imóvel</th><th>Vencimento</th><th>Pendente</th></tr></thead><tbody>'+rows.filter(function(r){return r.status==='pendente'}).slice(0,8).map(function(r){return '<tr><td>'+esc(r.tenant&&r.tenant.nome||'—')+ownerTag(r.ownerName)+'</td><td>'+esc(r.property&&r.property.nome||'—')+'</td><td>'+dateBR(r.due)+'</td><td><b>'+money(r.pending)+'</b></td></tr>'}).join('')+'</tbody></table></div></div><div class="panel simple-panel action-panel"><h3>Operação</h3>'+dashboardActions+'</div></div>';
+ E('content').insertAdjacentHTML('beforeend','<div class="panel simple-panel contract-dashboard"><div class="panel-title"><h3>Contratos próximos do término</h3>'+(matosIsSuperAdmin?'<button class="linkmini" onclick="goQuick(\'Contratos\')">Ver contratos →</button>':'<button class="linkmini" data-owner-report>Ver relatório →</button>')+'</div><p class="muted">Avisos exibidos com 60 dias de antecedência.</p><div class="tablewrap"><table class="table"><thead><tr><th>Imóvel</th><th>Inquilino</th><th>Término</th><th>Prazo</th></tr></thead><tbody>'+(ending.map(function(ct){var im=ims.find(function(x){return x.id===ct.imovel_id}),t=inqs.find(function(x){return x.id===ct.inquilino_id}),d=daysUntil(ct.data_fim);return '<tr><td>'+esc(im&&im.nome||'—')+ownerTag(scope.nameFor(im))+'</td><td>'+esc(t&&t.nome||'—')+'</td><td><b>'+dateBR(ct.data_fim)+'</b></td><td><span class="badge yellow">'+d+' dias</span></td></tr>'}).join('')||'<tr><td colspan="4" class="empty">Nenhum contrato termina nos próximos 60 dias.</td></tr>')+'</tbody></table></div></div>');scope.bind();
+ E('dashMonth').onchange=function(){if(!this.value){this.value=k;return}window._simpleMonth=this.value;window._simpleReportMonth=this.value;simpleDash()};
+ E('content').querySelectorAll('[data-owner-report]').forEach(b=>{
+  b.onclick=function(){window._simpleReportMonth=k;goQuick('Relatórios')}
+ });
+ bindIptuDashboardCard(annualIptu)
 }
 // Exibe os chamados de manutenção e solicitações dos inquilinos.
 async function callsPage(){
@@ -687,7 +765,7 @@ function reportPaymentRows(list,proofNumbers){
   var charge=r.charge||{},code=charge.id&&proofNumbers[charge.id];
   var proof=code?'<button type="button" class="report-proof-open" data-proof-id="'+esc(charge.id)+'" aria-label="Visualizar comprovante '+esc(code)+' de '+esc(r.tenant&&r.tenant.nome||'pagamento')+'"><span class="proof-number">Nº '+esc(code)+'</span><span>Visualizar</span></button>':'<span class="report-no-proof">Sem anexo</span>';
   var date=charge.data_pagamento?dateBR(charge.data_pagamento):'<span class="muted">Não informada</span>';
-  return '<tr'+searchRow('cobrancas',charge.id)+'><td><b>'+esc(r.tenant&&r.tenant.nome||'—')+'</b></td><td>'+esc(r.property&&r.property.nome||'—')+'</td><td>'+dateBR(r.due)+'</td><td>'+money(r.expected)+'</td><td>'+money(r.paid)+'</td><td>'+date+'</td><td>'+st(r.status)+'</td><td>'+proof+'</td></tr>'
+  return '<tr'+searchRow('cobrancas',charge.id)+'><td><b>'+esc(r.tenant&&r.tenant.nome||'—')+'</b>'+ownerTag(r.ownerName)+'</td><td>'+esc(r.property&&r.property.nome||'—')+'</td><td>'+dateBR(r.due)+'</td><td>'+money(r.expected)+'</td><td>'+money(r.paid)+'</td><td>'+date+'</td><td>'+st(r.status)+'</td><td>'+proof+'</td></tr>'
  }).join('')
 }
 
@@ -716,11 +794,11 @@ function makeProofZip(entries){
  var end=header(22);end.u32(0,0x06054b50);end.u16(8,entries.length);end.u16(10,entries.length);end.u32(12,centralSize);end.u32(16,offset);
  return parts.concat(central,[end.arr])
 }
-async function downloadMonthlyProofZip(k,notify){
+async function downloadMonthlyProofZip(k,notify,scope){
  if(currentRole!=='admin'||!session||!session.user)throw new Error('Exportação restrita ao administrador.');
  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(k))throw new Error('Selecione uma competência válida.');
  var uid=session.user.id;
- function ensureSession(){if(!session||!session.user||session.user.id!==uid||currentRole!=='admin')throw new Error('Sessão encerrada. Entre novamente.')}
+ function ensureSession(){if(!scope.valid()||!session||!session.user||session.user.id!==uid||currentRole!=='admin')throw new Error('Sessão encerrada. Entre novamente.')}
  var year=k.slice(0,4),month=proofZipMonths[Number(k.slice(5))-1],next=Number(k.slice(5))===12?(Number(year)+1)+'-01':year+'-'+String(Number(k.slice(5))+1).padStart(2,'0');
  var charges=[],pageSize=200;
  for(var at=0;;at+=pageSize){
@@ -730,13 +808,15 @@ async function downloadMonthlyProofZip(k,notify){
   charges=charges.concat(batch.filter(function(c){return !!c.comprovante_path}));
   if(batch.length<pageSize)break
  }
- if(!charges.length)throw new Error('Nenhum comprovante anexado nesta competência.');
+ charges=charges.filter(scope.includes);
+ if(!charges.length)throw new Error('Nenhum comprovante anexado nesta seleção.');
  var lookup=await Promise.all(['imoveis','inquilinos','contratos'].map(dbGet)),ims=lookup[0],tenants=lookup[1],contracts=lookup[2],entries=[],names=new Set();
  for(var i=0;i<charges.length;i++){
   ensureSession();
   var c=charges[i],ct=contracts.find(function(x){return x.id===c.contrato_id}),im=ims.find(function(x){return x.id===(c.imovel_id||(ct&&ct.imovel_id))}),tenant=tenants.find(function(x){return x.id===(c.inquilino_id||(ct&&ct.inquilino_id))});
+  if(scope.key!=='all'&&ownerKey(im)!==scope.key)throw new Error('O vínculo do imóvel mudou. Atualize o relatório.');
   if(!im||!tenant||!im.endereco||!tenant.nome)throw new Error('Há comprovante sem endereço ou inquilino identificado. Confira o cadastro antes de exportar.');
-  var address=proofZipPart([im.endereco,im.numero].filter(Boolean).join(', ')),prefix=year+'/'+month+'/'+address+'/'+proofZipPart(tenant.nome)+'/',base=proofZipPart(c.comprovante_nome||c.comprovante_path.split('/').pop()),name=prefix+base,number=2;
+  var address=proofZipPart([im.endereco,im.numero].filter(Boolean).join(', ')),prefix=year+'/'+month+'/'+(scope.key==='all'?proofZipPart(scope.nameFor(im))+'/':'')+address+'/'+proofZipPart(tenant.nome)+'/',base=proofZipPart(c.comprovante_nome||c.comprovante_path.split('/').pop()),name=prefix+base,number=2;
   while(names.has(name.toLowerCase())){var dot=base.lastIndexOf('.');name=prefix+(dot>0?base.slice(0,dot)+' ('+number+')'+base.slice(dot):base+' ('+number+')');number++}
   names.add(name.toLowerCase());
   notify('Baixando comprovante '+(i+1)+' de '+charges.length+'...');
@@ -747,12 +827,15 @@ async function downloadMonthlyProofZip(k,notify){
  }
  ensureSession();notify('Organizando pastas e conferindo arquivos...');
  var blob=new Blob(makeProofZip(entries),{type:'application/zip'}),url=URL.createObjectURL(blob),a=document.createElement('a');
- a.href=url;a.download='Comprovantes_Matos_'+month+'_'+year+'.zip';document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url)},60000);
+ a.href=url;a.download='Comprovantes_Matos_'+proofZipPart(scope.name)+'_'+month+'_'+year+'.zip';document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url)},60000);
  return entries.length
 }
 
 async function simpleReports(){
- var k=window._simpleReportMonth||isoMonth(),rows=await ledgerData(k);window._simpleReportMonth=k;
+ var k=window._simpleReportMonth||window._simpleMonth||isoMonth(),scope=await ownerPanelData(k,'Relatórios');
+ if(!scope)return;
+ var rows=scope.rows;
+ window._simpleReportMonth=k;
  var paid=rows.filter(function(r){return r.status==='pago'}),pending=rows.filter(function(r){return r.status==='pendente'});
  var files=rows.filter(function(r){return r.charge&&r.charge.id&&r.charge.comprovante_path}),numbers={};
  files.forEach(function(r,i){numbers[r.charge.id]=String(i+1).padStart(2,'0')});
@@ -761,21 +844,22 @@ async function simpleReports(){
  }
  var gallery=files.length?'<section class="panel simple-panel proof-gallery-section"><div class="panel-title"><div><h3>Comprovantes do mês</h3><p class="muted">Cada arquivo está vinculado a um pagamento. Clique para pré-visualizar ou baixar.</p></div><span class="badge green">'+files.length+' anexos</span></div><div class="proof-gallery">'+files.map(function(r){
   var id=r.charge.id,n=numbers[id],kind=String(r.charge.comprovante_tipo||'').indexOf('pdf')>=0?'PDF':'Imagem';
-  return '<article class="proof-gallery-card"><div class="proof-gallery-icon" aria-hidden="true">'+(kind==='PDF'?'PDF':'IMG')+'</div><div class="proof-gallery-content"><span>Comprovante '+esc(n)+' · '+kind+'</span><b>'+esc(r.tenant&&r.tenant.nome||'Inquilino não informado')+'</b><small>'+esc(r.property&&r.property.nome||'Imóvel não informado')+' · '+money(r.paid)+'</small><small>Pagamento: '+(r.charge.data_pagamento?dateBR(r.charge.data_pagamento):'data não informada')+'</small></div><button type="button" class="btn secondary proof-gallery-action" data-proof-id="'+esc(id)+'">Visualizar</button></article>'
+  return '<article class="proof-gallery-card"><div class="proof-gallery-icon" aria-hidden="true">'+(kind==='PDF'?'PDF':'IMG')+'</div><div class="proof-gallery-content"><span>Comprovante '+esc(n)+' · '+kind+'</span><b>'+esc(r.tenant&&r.tenant.nome||'Inquilino não informado')+'</b>'+ownerTag(r.ownerName)+'<small>'+esc(r.property&&r.property.nome||'Imóvel não informado')+' · '+money(r.paid)+'</small><small>Pagamento: '+(r.charge.data_pagamento?dateBR(r.charge.data_pagamento):'data não informada')+'</small></div><button type="button" class="btn secondary proof-gallery-action" data-proof-id="'+esc(id)+'">Visualizar</button></article>'
  }).join('')+'</div></section>':'<div class="report-no-files" role="note">Nenhum comprovante foi anexado aos pagamentos desta competência.</div>';
- E('content').innerHTML='<div id="printArea" class="matos-monthly-report"><div class="simple-toolbar report-topbar"><div><h2>Relatório mensal</h2><p>Referência '+esc(k)+' · demonstrativo de aluguéis e comprovantes.</p></div><div class="report-actions"><div class="report-export-controls"><label class="report-month-label">Competência'+monthPicker('simpleReportMonth',k)+'</label><button id="simplePrintCompact" class="btn primary" type="button">Baixar PDF compacto</button><button id="simplePrint" class="btn secondary" type="button">Baixar PDF completo com anexos</button><button id="simplePrintTable" class="btn secondary" type="button">Imprimir somente tabela</button>'+(currentRole==='admin'?'<button id="simpleProofZip" class="btn secondary" type="button">Baixar comprovantes ZIP</button>':'')+'</div></div></div>'
+ E('content').innerHTML='<div id="printArea" class="matos-monthly-report">'+scope.header+'<div class="simple-toolbar report-topbar"><div><h2>Relatório mensal</h2><p>Referência '+esc(k)+' · demonstrativo de aluguéis e comprovantes.</p></div><div class="report-actions"><div class="report-export-controls"><label class="report-month-label">Competência'+monthPicker('simpleReportMonth',k)+'</label><button id="simplePrintCompact" class="btn primary" type="button">Baixar PDF compacto</button><button id="simplePrint" class="btn secondary" type="button">Baixar PDF completo com anexos</button><button id="simplePrintTable" class="btn secondary" type="button">Imprimir somente tabela</button>'+(currentRole==='admin'?'<button id="simpleProofZip" class="btn secondary" type="button">Baixar comprovantes ZIP</button>':'')+'</div></div></div>'
   +summaryCards(rows)
   +'<div class="report-proof-summary"><div><strong>'+files.length+' comprovante'+(files.length===1?'':'s')+' anexado'+(files.length===1?'':'s')+'</strong><span>PDF compacto: dois documentos por página, cada um com inquilino, imóvel e valor. Os arquivos originais são preservados como anexos internos.</span></div><div><strong>'+paid.length+' pago'+(paid.length===1?'':'s')+' · '+pending.length+' pendente'+(pending.length===1?'':'s')+'</strong><span>Datas não cadastradas aparecem como “Não informada”.</span></div></div>'
   +'<div class="report-export-explanation" role="note"><b>Compacto (recomendado):</b> reduz as páginas e inclui os arquivos originais dentro do PDF. Para abrir esses arquivos diretamente, use um leitor que suporte anexos PDF. <b>Completo:</b> mantém todas as páginas dos comprovantes no tamanho original, ideal para impressão e conferência detalhada.</div>'
   +'<div id="reportExportStatus" class="report-export-status" role="status" aria-live="polite"></div>'
   +sec('Pagamentos recebidos',paid,'ok')+sec('Pagamentos pendentes',pending,'bad')+gallery
   +'<p class="report-footnote">Observação: dados financeiros são apresentados conforme os lançamentos da competência selecionada. A ausência de data de pagamento não significa ausência de quitação.</p></div>';
- E('simpleReportMonth').onchange=function(){window._simpleReportMonth=this.value;simpleReports()};
+ scope.bind();
+ E('simpleReportMonth').onchange=function(){if(!this.value){this.value=k;return}window._simpleReportMonth=this.value;window._simpleMonth=this.value;simpleReports()};
  E('simplePrintTable').onclick=function(){window.print()};
  if(E('simpleProofZip'))E('simpleProofZip').onclick=async function(){
   var btn=this,msg=E('reportExportStatus');btn.disabled=true;
   function progress(message){if(msg&&msg.isConnected)msg.textContent=message}
-  try{progress('Consultando comprovantes da competência...');var total=await downloadMonthlyProofZip(k,progress);progress('ZIP gerado com '+total+' comprovantes originais, organizados por endereço e inquilino.')}
+  try{progress('Consultando comprovantes da competência...');var total=await downloadMonthlyProofZip(k,progress,scope);progress('ZIP gerado com '+total+' comprovantes originais, organizados por endereço e inquilino.')}
   catch(e){progress('Não foi possível gerar o ZIP: '+e.message)}
   finally{btn.disabled=false}
  };
@@ -786,8 +870,8 @@ async function simpleReports(){
    if(!window.MatosMonthlyReport||!window.MatosMonthlyReport.export)throw new Error('O módulo de relatório não foi carregado. Atualize a página.');
    msg.textContent=modo==='integral'?'Preparando relatório integral...':'Preparando relatório compacto, com os comprovantes originais preservados...';
    var result=await window.MatosMonthlyReport.export(k,rows,function(at,total){
-    if(E('reportExportStatus'))E('reportExportStatus').textContent='Organizando comprovante '+at+' de '+total+'...';
-   },{mode:modo});
+    if(msg.isConnected)msg.textContent='Organizando comprovante '+at+' de '+total+'...';
+   },{mode:modo,owner:scope.name,valid:scope.valid});
    msg.textContent='PDF '+(modo==='integral'?'integral':'compacto')+' gerado: '+result.paginas+' página(s), '+result.anexos+' comprovante(s).';
   }catch(e){msg.textContent='Não foi possível gerar o PDF: '+e.message}
   finally{compact.disabled=false;full.disabled=false}
