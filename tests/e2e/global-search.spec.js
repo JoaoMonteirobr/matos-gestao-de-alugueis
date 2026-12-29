@@ -443,7 +443,7 @@ test('seletor de competência mantém mês e ano completos e calendário em toda
 });
 
 
-test('repasse à gestão calcula 5% dos recebimentos da competência', async ({ page }) => {
+test('repasse à gestão calcula 5% pela data do pagamento', async ({ page }) => {
   await openAccount(page, 'proprietario_consulta');
   await page.evaluate(() => window.goQuick('Repasse à gestão'));
   await page.locator('#managementFeeMonth').fill('2026-11');
@@ -639,4 +639,57 @@ test('proprietário localiza pagamento no relatório autorizado, sem acessar a t
   await expect(page.locator('#simpleReportMonth')).toHaveValue('2026-11');
   await expect(page.locator('tr[data-matos-search-focused="true"]')).toHaveAttribute('data-matos-record-id', DB.cobrancas[0].id);
   await expect(page.locator('#quickPayment')).toHaveCount(0);
+});
+
+test('repasse separa referência, recebimento, antecipação e valores sem data', async ({ page }) => {
+  const item = DB.cobrancas[0];
+  const late = { ...item, valor_pago: 900, data_pagamento: '2026-12-25' };
+  const charges = [
+    late, late,
+    { ...item, id: 'current', competencia: '2026-12-01', valor_pago: 900, data_pagamento: '2026-12-05' },
+    { ...item, id: 'advance', competencia: '2027-01-01', valor_pago: 300, data_pagamento: '2026-12-31' },
+    { ...item, id: 'unknown', competencia: '2026-12-01', data_pagamento: null },
+    { ...item, id: 'reversed', valor_pago: 0, data_pagamento: '2026-12-15' },
+  ];
+  await openAccount(page, 'proprietario_consulta', false, null, { cobrancas: charges });
+  await page.evaluate(() => window.goQuick('Repasse à gestão'));
+  const month = page.locator('#managementFeeMonth');
+  await month.fill('2026-11');
+  await expect(page.locator('#managementFeeDue')).toHaveText(/R\$\s*0,00/);
+  await month.fill('2026-12');
+  await expect(page.locator('#managementFeeDue')).toContainText('105,00');
+  await expect(page.locator('.fee-row')).toHaveCount(3);
+  const prior = page.locator('.fee-group').filter({ hasText: 'Meses anteriores' });
+  await expect(prior).toContainText('novembro de 2026');
+  await expect(prior).toContainText('25/12/2026');
+  await expect(prior).toContainText('45,00');
+  await expect(page.locator('.management-fee summary')).toContainText('fora do cálculo');
+  await expect(page.locator('[data-fee-action]')).toHaveCount(0);
+  expect(await page.locator('.management-fee').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+});
+
+test('confirmação de repasse preserva lançamentos novos até a próxima conferência', async ({ page }) => {
+  const item = { ...DB.cobrancas[0], competencia: '2024-11-01', data_pagamento: '2024-12-25', valor_pago: 900 };
+  const cobrancas = [item];
+  await openAccount(page, 'admin', false, null, { cobrancas });
+  let ledger = [];
+  await page.route('**/rest/v1/repasse_gestao_itens*', async route => {
+    const req = route.request();
+    if (req.method() === 'POST') ledger = req.postDataJSON().map(x => ({ ...x, registro: 'version' }));
+    if (req.method() === 'DELETE') ledger = [];
+    return route.fulfill({ json: ledger, headers: { 'access-control-allow-origin': '*' } });
+  });
+  await page.evaluate(() => window.goQuick('Repasse à gestão'));
+  await page.locator('#managementFeeMonth').fill('2024-12');
+  await expect(page.locator('#managementFeePending')).toContainText('45,00');
+  await page.locator('.fee-bar button').click();
+  cobrancas.push({ ...item, id: 'second', valor_pago: 500, data_pagamento: '2024-12-27' });
+  await page.locator('.fee-dialog input').fill('2024-12-26');
+  await page.locator('.fee-dialog [type=submit]').click();
+  await expect(page.locator('.fee-paid')).toContainText('26/12/2024');
+  await expect(page.locator('#managementFeePending')).toContainText('25,00');
+  await expect(page.locator('#managementFeeDue')).toContainText('70,00');
+  await page.getByRole('button', { name: 'Desfazer confirmação' }).click();
+  await page.locator('.fee-dialog [type=submit]').click();
+  await expect(page.locator('#managementFeePending')).toContainText('70,00');
 });
