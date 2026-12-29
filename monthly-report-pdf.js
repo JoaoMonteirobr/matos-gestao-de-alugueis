@@ -118,9 +118,10 @@ async function jpegForImage(raw,type){
   return await jpg.arrayBuffer()
  }finally{if(bitmap&&bitmap.close)bitmap.close();if(url)URL.revokeObjectURL(url)}
 }
-function download(bytes,k,mode){
+function download(bytes,k,mode,owner){
  var url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'})),a=document.createElement('a');
- a.href=url;a.download='Matos_Relatorio_'+k+(mode==='integral'?'_integral':'_compacto')+'_com_comprovantes.pdf';a.style.display='none';document.body.appendChild(a);a.click();a.remove();
+ var name=owner?'_'+owner.replace(/[^a-zA-Z0-9À-ÿ_-]+/g,'_').slice(0,90):'';
+ a.href=url;a.download='Matos_Relatorio_'+k+name+(mode==='integral'?'_integral':'_compacto')+'_com_comprovantes.pdf';a.style.display='none';document.body.appendChild(a);a.click();a.remove();
  setTimeout(function(){URL.revokeObjectURL(url)},60000)
 }
 // Modelo compacto: duas pré-visualizações identificadas por folha A4 em paisagem,
@@ -148,7 +149,7 @@ async function appendCompactProofs(doc,lib,entries,k,normal,bold,pal,progress){
   sheet.drawRectangle({x:x,y:y,width:slotWidth,height:h,color:pal.white,borderColor:pal.stroke,borderWidth:1});
   sheet.drawRectangle({x:x,y:y+h-32,width:slotWidth,height:32,color:pal.soft});
   sheet.drawRectangle({x:x,y:y+h-32,width:4,height:32,color:pal.gold});
-  sheet.drawText('COMPROVANTE '+entry.number+'  |  ORIGINAL '+pageNo+'/'+total,{
+  sheet.drawText(fit('COMPROVANTE '+entry.number+'  |  '+pageNo+'/'+total+'  |  '+(r.ownerName||''),bold,10,slotWidth-pad*2),{
    x:x+pad,y:y+h-21,size:10,font:bold,color:pal.navy
   });
   drawWrapped(sheet,'Inquilino: '+(r.tenant&&r.tenant.nome||'Não informado'),bold,9.4,
@@ -204,8 +205,9 @@ async function appendCompactProofs(doc,lib,entries,k,normal,bold,pal,progress){
 async function exportReport(k,rows,progress,options){
  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(k))throw new Error('Competência mensal inválida.');
  var mode=options&&options.mode==='integral'?'integral':'compacto';
+ var owner=options&&options.owner||'';
  var lib=await loadPdfLib(),doc=await lib.PDFDocument.create(),pal=createPalette(lib);
- doc.setTitle('Matos - Relatório mensal '+k+' | '+(mode==='compacto'?'Compacto':'Integral'));doc.setAuthor('Matos - Gestão de Aluguéis');
+ doc.setTitle('Matos - Relatório mensal '+k+' | '+owner+' | '+(mode==='compacto'?'Compacto':'Integral'));doc.setAuthor('Matos - Gestão de Aluguéis');
  var normal=await doc.embedFont(lib.StandardFonts.Helvetica),bold=await doc.embedFont(lib.StandardFonts.HelveticaBold);
  var entries=proofEntries(rows),byId={};entries.forEach(function(e){byId[e.row.charge.id]=e.number});
  var paid=rows.filter(function(r){return r.status==='pago'}),pending=rows.filter(function(r){return r.status!=='pago'});
@@ -215,7 +217,7 @@ async function exportReport(k,rows,progress,options){
  var landscape=[841.89,595.28],margin=32,w=landscape[0],mainPages=[],page=null,y=0;
  function newPage(){
   page=doc.addPage(landscape);mainPages.push(page);
-  basicHeader(page,'MATOS | Relatório mensal','Competência: '+k+'  |  Emitido em '+new Date().toLocaleDateString('pt-BR'),normal,bold,pal);
+  basicHeader(page,'MATOS | Relatório mensal',(owner?owner+'  |  ':'')+'Competência: '+k+'  |  Emitido em '+new Date().toLocaleDateString('pt-BR'),normal,bold,pal);
   y=landscape[1]-96
  }
  function text(str,x,yy,size,font,color,maxWidth){
@@ -261,13 +263,13 @@ async function exportReport(k,rows,progress,options){
  }
  function section(name,list){
   ensure(85);
-  text(name+' ('+list.length+')',margin,y,13,bold,pal.navy);y-=18;
+  text(name+' ('+list.length+')',margin,y,13,bold,pal.navy,w-2*margin);y-=18;
   tableHeading();
   if(!list.length){
    ensure(35);text('Nenhum lançamento nesta situação.',margin+8,y-17,9,normal,pal.muted);y-=33;return
   }
   list.forEach(function(r,i){
-   if(y-rowsize<48){newPage();tableHeading()}
+   if(y-rowsize<48){newPage();text(name,margin,y,12,bold,pal.navy,w-2*margin);y-=18;tableHeading()}
    var x=margin,bg=i%2===0?pal.soft:pal.white;
    page.drawRectangle({x:margin,y:y-rowsize,width:w-2*margin,height:rowsize,color:bg});
    var values=[r.tenant&&r.tenant.nome||'—',r.property&&r.property.nome||'—',dateBR(r.due),
@@ -287,13 +289,27 @@ async function exportReport(k,rows,progress,options){
   });
   y-=22
  }
- section('Aluguéis pagos',paid);section('Aluguéis pendentes',pending);
+ var portfolios=new Map();
+ rows.forEach(function(row){
+  var key=row.ownerKey||'all';
+  if(!portfolios.has(key))portfolios.set(key,[]);
+  portfolios.get(key).push(row)
+ });
+ if(portfolios.size>1){
+  portfolios.forEach(function(items){
+   var label=items[0].ownerName||'Sem proprietário vinculado';
+   section('Aluguéis pagos · '+label,items.filter(r=>r.status==='pago'));
+   section('Aluguéis pendentes · '+label,items.filter(r=>r.status!=='pago'))
+  })
+ }else{
+  section('Aluguéis pagos',paid);section('Aluguéis pendentes',pending);
+ }
  if(mode==='integral'){
  ensure(75);text('Índice de comprovantes vinculados',margin,y,13,bold,pal.navy);y-=20;
  if(!entries.length){text('Nenhum comprovante anexado nesta competência.',margin,y-6,9,normal,pal.muted);y-=24}
  entries.forEach(function(entry){
   ensure(24);
-  var r=entry.row,raw='Comprovante '+entry.number+'  |  '+(r.tenant&&r.tenant.nome||'Inquilino')+'  |  '+(r.property&&r.property.nome||'Imóvel')
+  var r=entry.row,raw='Comprovante '+entry.number+'  |  '+(r.ownerName||'')+'  |  '+(r.tenant&&r.tenant.nome||'Inquilino')+'  |  '+(r.property&&r.property.nome||'Imóvel')
    +'  |  '+currency(r.paid)+'  |  '+(r.charge.data_pagamento?dateBR(r.charge.data_pagamento):'data não informada');
   text(raw,margin,y-5,9,normal,pal.ink,w-2*margin);
   y-=18
@@ -318,7 +334,7 @@ async function exportReport(k,rows,progress,options){
   try{
    if(file.type==='application/pdf'){
     var cover=doc.addPage([595.28,841.89]);
-    basicHeader(cover,'COMPROVANTE '+entry.number,'Anexo documental · competência '+k,normal,bold,pal);
+    basicHeader(cover,'COMPROVANTE '+entry.number,(r.ownerName||owner)+' · competência '+k,normal,bold,pal);
     cover.drawText('Inquilino: '+fit(r.tenant&&r.tenant.nome||'—',normal,11,495),{x:45,y:717,size:11,font:normal,color:pal.ink});
     cover.drawText('Imóvel: '+fit(r.property&&r.property.nome||'—',normal,11,495),{x:45,y:681,size:11,font:normal,color:pal.ink});
     cover.drawText('Competência: '+k+'  |  Pago: '+currency(r.paid)+'  |  Data: '+dateBR(charge.data_pagamento),{x:45,y:645,size:10,font:normal,color:pal.ink});
@@ -329,7 +345,7 @@ async function exportReport(k,rows,progress,options){
     var copied=await doc.copyPages(original,idx);copied.forEach(function(p){doc.addPage(p)})
    }else{
     var jpg=await jpegForImage(file.bytes,file.type),im=await doc.embedJpg(jpg),imgPage=doc.addPage([595.28,841.89]);
-    basicHeader(imgPage,'COMPROVANTE '+entry.number,'Documento digital · competência '+k,normal,bold,pal);
+    basicHeader(imgPage,'COMPROVANTE '+entry.number,(r.ownerName||owner)+' · competência '+k,normal,bold,pal);
     imgPage.drawText('Inquilino: '+fit(r.tenant&&r.tenant.nome||'—',normal,10,510),{x:38,y:738,size:10,font:normal,color:pal.ink});
     imgPage.drawText('Imóvel: '+fit(r.property&&r.property.nome||'—',normal,10,510),{x:38,y:716,size:10,font:normal,color:pal.ink});
     imgPage.drawText('Competência: '+k+' | Recebido: '+currency(r.paid)+' | Data: '+dateBR(charge.data_pagamento),{x:38,y:694,size:9,font:normal,color:pal.ink});
@@ -340,7 +356,9 @@ async function exportReport(k,rows,progress,options){
    }
   }catch(error){throw new Error('Anexo '+entry.number+' ('+readable(charge.comprovante_nome||'arquivo')+'): '+error.message+'. Nenhum PDF parcial foi gerado.')}
  }
- var bytes=await doc.save();download(bytes,k,mode);return {paginas:doc.getPageCount(),anexos:entries.length,modo:mode,originaisIncorporados:compactInfo?compactInfo.arquivosOriginais:0,previsualizacoes:compactInfo?compactInfo.previsualizacoes:0}
+ var bytes=await doc.save();
+ if(options&&options.valid&&!options.valid())throw new Error('A seleção mudou. Gere o relatório da carteira atual.');
+ download(bytes,k,mode,owner);return {paginas:doc.getPageCount(),anexos:entries.length,modo:mode,originaisIncorporados:compactInfo?compactInfo.arquivosOriginais:0,previsualizacoes:compactInfo?compactInfo.previsualizacoes:0}
 }
 window.MatosMonthlyReport={export:exportReport,proofEntries:proofEntries};
 })();

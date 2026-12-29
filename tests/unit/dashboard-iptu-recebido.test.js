@@ -134,6 +134,10 @@ describe('Dashboard anual — IPTU recebido',()=>{
     expect(css).toContain('@media(max-width:390px)');
     expectAssetAtLeast(index, 'simple-ui.js', '26');
     expectAssetAtLeast(index, 'simple-ui.css', '21');
-    expect(js).toContain("Promise.all([ledgerData(k),dbGet('manutencoes'),dbGet('iptu')])");
+    expect(js).toContain("ownerPanelData(k,'Dashboard')");
+    expect(js).toContain("screen==='Dashboard'?dbGet('iptu'):[]");
+    expect(js).toContain('maintenance:maintenance.filter(includes),iptu:iptu.filter(includes)');
+    expect(js).toContain('buildLedger(contracts,charges,ims,tenants,k)');
+    expect(js).toContain('summaryCards(rows)+overview2026(scope)+iptuDashboardCard(annualIptu)');
   });
 });
