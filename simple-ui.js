@@ -867,6 +867,20 @@ function feePeriod(value){
   ? new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(value+'-01T00:00:00Z'))
   : 'mês não informado'
 }
+function feeShift(month,delta){
+ var date=new Date(month+'-01T00:00:00Z');
+ date.setUTCMonth(date.getUTCMonth()+delta);
+ return date.toISOString().slice(0,7)
+}
+function feeWindow(month){
+ return 'de 1º a 5 de '+feePeriod(feeShift(month,1))
+}
+function feeScheduleStatus(month,today){
+ var due=feeShift(month,1);
+ if(today<due+'-01')return 'Prazo ainda não iniciado';
+ if(today<=due+'-05')return 'Dentro do prazo';
+ return 'Prazo encerrado · confira as confirmações'
+}
 function showPaymentPeriod(id,k){
  var input=E(id),hint=document.createElement('small');
  hint.className='fee-hint';
@@ -874,7 +888,7 @@ function showPaymentPeriod(id,k){
  input.insertAdjacentElement('afterend',hint);
  function explain(){
   var m=input.value.slice(0,7);
-  hint.textContent='Aluguel de '+feePeriod(k)+'. '+(m?'Repasse de 5% em '+feePeriod(m)+'.':'Informe a data do recebimento.');
+  hint.textContent='Aluguel de '+feePeriod(k)+'. '+(m?'Repasse de 5% '+feeWindow(m)+'.':'Informe a data do recebimento.');
  }
  input.addEventListener('input',explain);
  explain()
@@ -892,7 +906,7 @@ function managementFeeRows(charges,properties,contracts,tenants,owners,month,rec
   var contract=ct.get(c.contrato_id)||{},property=im.get(c.imovel_id||contract.imovel_id)||{};
   var tenant=tn.get(c.inquilino_id||contract.inquilino_id)||{},ownerId=property.proprietario_id||null;
   var record=paid.get(c.id);
-  var row={id:c.id,cents,ref,date,ownerId,record,competencia:c.competencia,due:c.vencimento,
+  var row={id:c.id,cents,ref,date,ownerId,record,competencia:c.competencia,due:c.vencimento,method:c.forma_pagamento,
    property:property.nome||property.endereco||'Imóvel não identificado',tenant:tenant.nome||'Inquilino não informado',
    owner:(ow.get(ownerId)||{}).nome||(ownerId?'Proprietário vinculado':'Sem proprietário vinculado')};
   row.conflict=!!record&&(record.data_pagamento!==date||record.competencia!==c.competencia||
@@ -919,16 +933,26 @@ async function managementFeePage(){
  if(!C||!session||!session.user||!canViewManagementFee(currentRole,matosIsSuperAdmin))return;
  var uid=session.user.id,role=currentRole,superadmin=matosIsSuperAdmin,id=++managementFeePageId;
  if(managementFeeState.identity!==uid)managementFeeState={month:null,owner:'all',identity:uid};
- var k=managementFeeState.month||isoMonth();
+ var todayLocal=rioBrancoDate();
+ var k=managementFeeState.month||(todayLocal.slice(8)<='05'?feeShift(isoMonth(todayLocal),-1):isoMonth(todayLocal));
  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(k))k=isoMonth();
  managementFeeState.month=k;
  function valid(){return !!(session&&session.user&&session.user.id===uid&&currentRole===role&&matosIsSuperAdmin===superadmin&&canViewManagementFee(currentRole,matosIsSuperAdmin)&&C.isConnected&&E('content')===C&&page==='Repasse à gestão'&&id===managementFeePageId)}
  function amount(cents){return money(cents/100)}
  function top(){
-  return '<div class="simple-toolbar"><div><h2>Repasse à gestão</h2><p>Os 5% entram no mês em que o aluguel foi recebido.</p></div>'+
-   '<label class="management-fee-month">Mês do recebimento<input type="month" class="inp" id="managementFeeMonth" value="'+k+'"></label></div>'
+  return '<div class="simple-toolbar"><div><h2>Repasse à gestão</h2><p>Os 5% dos aluguéis recebidos em '+feePeriod(k)+' devem ser pagos à gestão '+feeWindow(k)+'.</p></div></div>'+
+   '<div class="fee-months"><label class="management-fee-month">Mês do recebimento<input type="month" class="inp" id="managementFeeMonth" min="1900-01" max="9999-11" value="'+k+'"></label>'+
+   '<label class="management-fee-month">Mês do repasse<input type="month" class="inp" id="managementFeePayoutMonth" min="1900-02" max="9999-12" value="'+feeShift(k,1)+'"></label></div>'
  }
- function bindMonth(){E('managementFeeMonth').onchange=function(){if(this.value){managementFeeState.month=this.value;managementFeePage()}}}
+ function bindMonth(){
+  function change(input,delta){
+   if(!input.value||!input.validity.valid){input.value=feeShift(k,-delta);return}
+   managementFeeState.month=feeShift(input.value,delta);
+   managementFeePage()
+  }
+  E('managementFeeMonth').onchange=function(){change(this,0)};
+  E('managementFeePayoutMonth').onchange=function(){change(this,-1)}
+ }
  C.innerHTML='<div class="management-fee">'+top()+'<div class="panel" role="status">Consultando os recebimentos...</div></div>';
  bindMonth();
  async function list(table,fields,filter){
@@ -944,7 +968,7 @@ async function managementFeePage(){
  try{
   var start=monthStart(k),end=new Date(Date.UTC(Number(k.slice(0,4)),Number(k.slice(5)),0)).toISOString().slice(0,10);
   var data=await Promise.all([
-   list('cobrancas','id,competencia,vencimento,valor_pago,data_pagamento,imovel_id,inquilino_id,contrato_id',
+   list('cobrancas','id,competencia,vencimento,valor_pago,data_pagamento,forma_pagamento,imovel_id,inquilino_id,contrato_id',
     '&valor_pago=gt.0&or=(and(data_pagamento.gte.'+start+',data_pagamento.lte.'+end+'),and(data_pagamento.is.null,competencia.gte.'+start+',competencia.lte.'+end+'))'),
    list('imoveis','id,nome,endereco,proprietario_id'),
    list('contratos','id,imovel_id,inquilino_id'),
@@ -965,7 +989,7 @@ async function managementFeePage(){
    d.className='fee-dialog';
    var title=undo?'Desfazer confirmação':'Registrar repasse recebido';
    d.setAttribute('aria-label',title);
-   d.innerHTML='<form><h3>'+title+'</h3><p>'+esc(feePeriod(k))+' · '+items.length+' recebimento(s)</p>'+
+   d.innerHTML='<form><h3>'+title+'</h3><p>Aluguéis recebidos em '+feePeriod(k)+' · '+items.length+' recebimento(s)</p><p>Repasse '+feeWindow(k)+'</p>'+
     (undo?'<p>O registro de '+dateBR(items[0].record.data_repasse)+' será removido. O pagamento do inquilino será preservado.</p>':
      '<strong>'+amount(managementFeeTotals(items).fee)+'</strong><p>Confirme apenas se a gestão já recebeu a comissão. Esta ação não transfere dinheiro.</p>'+
      '<label>Data do repasse<input class="inp" name="paidOn" required type="date" min="'+min+'" max="'+today+'" value="'+today+'"></label>')+
@@ -1012,7 +1036,7 @@ async function managementFeePage(){
     Array.from(owners).sort((a,b)=>String(a[1]).localeCompare(String(b[1]),'pt-BR')).map(o=>'<option value="'+esc(o[0])+'">'+esc(o[1])+'</option>').join('')+'</select></label>';
    var cards='<div class="management-fee-cards">'+
     '<div class="simple-card"><span>Aluguéis recebidos</span><b id="managementFeeReceived">'+amount(totals.received)+'</b><small>'+visible.length+' recebimento(s)</small></div>'+
-    '<div class="simple-card positive"><span>Repasse calculado · 5%</span><b id="managementFeeDue">'+amount(totals.fee)+'</b><small>'+feePeriod(k)+'</small></div>'+
+    '<div class="simple-card positive"><span>Repasse calculado · 5%</span><b id="managementFeeDue">'+amount(totals.fee)+'</b><small>Pagamento '+feeWindow(k)+'</small></div>'+
     '<div class="simple-card"><span>Sem confirmação de repasse</span><b id="managementFeePending">'+amount(managementFeeTotals(pending).fee)+'</b><small>'+pending.length+' de '+visible.length+' recebimentos</small></div></div>';
    function group(label,items){
     if(!items.length)return '';
@@ -1021,7 +1045,7 @@ async function managementFeePage(){
      items.map(r=>{
       var status=r.conflict?'Revisar confirmação':r.record?'Repassado em '+dateBR(r.record.data_repasse):'Sem confirmação';
       return '<article class="fee-row"><div><strong>'+esc(r.tenant)+'</strong><small>'+esc(r.property)+'</small><small>'+esc(r.owner)+'</small></div>'+
-       '<div><strong>Aluguel de '+feePeriod(r.ref)+'</strong><small>Recebido em '+dateBR(r.date)+'</small><small>Vencimento em '+dateBR(r.due)+'</small></div>'+
+       '<div><strong>Aluguel de '+feePeriod(r.ref)+'</strong><small>Recebido em '+dateBR(r.date)+(r.method?' · '+esc((PAY_METHODS.find(m=>m[0]===r.method)||['',r.method])[1]):'')+'</small><small>Vencimento em '+dateBR(r.due)+'</small></div>'+
        '<div class="fee-value"><strong>'+amount(r.cents)+'</strong><small>5% · '+amount(Math.round(r.cents/20))+'</small></div>'+
        '<div class="fee-state"><span class="'+(r.conflict?'fee-warning':r.record?'fee-paid':'')+'">'+status+'</span>'+
        action(r.record?'Desfazer confirmação':'Confirmar repasse',[r],!!r.record)+'</div></article>'
@@ -1036,7 +1060,7 @@ async function managementFeePage(){
    var groups=group('Meses anteriores',visible.filter(r=>r.ref&&r.ref<k))+
     group('Do próprio mês',visible.filter(r=>r.ref===k))+group('Antecipados',visible.filter(r=>r.ref>k))+group('Sem referência',visible.filter(r=>!r.ref));
    C.innerHTML='<div class="management-fee">'+top()+filter+cards+alerts+
-    '<div class="fee-bar"><p>Confira os repasses já pagos antes de confirmar. A tela não realiza transferências.</p>'+
+    '<div class="fee-bar"><p><strong id="feeScheduleStatus">'+(pending.length?feeScheduleStatus(k,todayLocal):visible.length?'Sem novas confirmações pendentes':'Sem recebimentos')+'</strong><br>Confirme somente o que a gestão já recebeu. A tela não realiza transferências.</p>'+
     action('Confirmar todos sem registro',pending,false,true)+'</div>'+
     (groups||'<div class="panel">Nenhum aluguel recebido em '+feePeriod(k)+' para esta seleção.</div>')+
     '<p class="muted">A base é o valor recebido em Pagamentos, inclusive parcial. IPTU e despesas de outras telas ficam de fora. Os 5% são arredondados sobre o total da seleção.</p></div>';

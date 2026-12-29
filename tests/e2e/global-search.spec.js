@@ -693,3 +693,25 @@ test('confirmação de repasse preserva lançamentos novos até a próxima confe
   await page.locator('.fee-dialog [type=submit]').click();
   await expect(page.locator('#managementFeePending')).toContainText('70,00');
 });
+
+
+test('repasse de janeiro busca os aluguéis recebidos em dezembro e inclui dinheiro em atraso', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2027-01-05T23:00:00-05:00'));
+  const item = { ...DB.cobrancas[0], valor_pago: 2400, data_pagamento: '2026-12-11', forma_pagamento: 'dinheiro' };
+  await openAccount(page, 'proprietario_consulta', false, null, { cobrancas: [item] });
+  await page.evaluate(() => window.goQuick('Repasse à gestão'));
+  const received = page.locator('#managementFeeMonth');
+  const payout = page.locator('#managementFeePayoutMonth');
+  await expect(received).toHaveValue('2026-12');
+  await expect(payout).toHaveValue('2027-01');
+  await expect(page.locator('#feeScheduleStatus')).toContainText('Dentro do prazo');
+  await expect(page.locator('.management-fee-cards')).toContainText('1º a 5 de janeiro de 2027');
+  await expect(page.locator('.fee-row')).toContainText('11/12/2026 · Dinheiro');
+  await expect(page.locator('#managementFeeDue')).toContainText('120,00');
+  await payout.fill('2026-12');
+  await expect(received).toHaveValue('2026-11');
+  await expect(page.locator('#managementFeeDue')).toHaveText(/R\$\s*0,00/);
+  await received.fill('2026-12');
+  await expect(payout).toHaveValue('2027-01');
+  await expect(page.locator('#managementFeePending')).toContainText('120,00');
+});
