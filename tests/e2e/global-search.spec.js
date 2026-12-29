@@ -715,3 +715,35 @@ test('repasse de janeiro busca os aluguéis recebidos em dezembro e inclui dinhe
   await expect(payout).toHaveValue('2027-01');
   await expect(page.locator('#managementFeePending')).toContainText('120,00');
 });
+
+test('início da comissão separa valores anteriores e protege a confirmação em lote', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2027-02-03T12:00:00-05:00'));
+  const item = { ...DB.cobrancas[0], competencia: '2026-12-01', valor_pago: 1000 };
+  const cobrancas = [
+    { ...item, id: 'before', data_pagamento: '2027-01-20' },
+    { ...item, id: 'start', inquilino_id: null, data_pagamento: '2027-01-21' },
+    { ...item, id: 'other', inquilino_id: 'other', valor_pago: 400, data_pagamento: '2027-01-07' },
+  ];
+  await openAccount(page, 'admin', false, null, { cobrancas });
+  const headers = { 'access-control-allow-origin': '*' };
+  await page.route('**/rest/v1/repasse_gestao_inicio*', route =>
+    route.fulfill({ headers, json: [{ id: item.inquilino_id, inicio: '2027-01-21' }] }));
+  let saved = [];
+  await page.route('**/rest/v1/repasse_gestao_itens*', route => {
+    if (route.request().method() === 'POST') saved = route.request().postDataJSON();
+    return route.fulfill({ headers, json: saved });
+  });
+  await page.evaluate(() => window.goQuick('Repasse à gestão'));
+  await expect(page.locator('#managementFeePayoutMonth')).toHaveValue('2027-02');
+  await expect(page.locator('#managementFeeReceived')).toContainText('1.400,00');
+  await expect(page.locator('#managementFeeDue')).toHaveText(/R\$\s*70,00/);
+  const excluded = page.locator('.management-fee-excluded');
+  await excluded.locator('summary').click();
+  await expect(excluded).toContainText('1.000,00 em 20/01/2027');
+  await expect(excluded).toContainText('a partir de 21/01/2027');
+  await expect(excluded.locator('button')).toHaveCount(0);
+  await page.locator('.fee-bar button').click();
+  await page.locator('.fee-dialog [type=submit]').click();
+  await expect(page.locator('#managementFeePending')).toHaveText(/R\$\s*0,00/);
+  expect(saved.map(x => x.id).sort()).toEqual(['other', 'start']);
+});
