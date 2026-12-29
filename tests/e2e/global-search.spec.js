@@ -763,11 +763,21 @@ test('carteiras separam painel, relatório, anexos e exportação na competênci
     headers: { 'access-control-allow-origin': '*' },
     json: [{ id: OWNER_ID, nome: 'Carteira Alfa' }, { id: 'second-owner', nome: 'Carteira Beta' }],
   }));
+  const year = await page.evaluate(() => new Date().getFullYear());
+  await page.route('**/rest/v1/iptu*', route => route.fulfill({
+    headers: { 'access-control-allow-origin': '*' },
+    json: [
+      { imovel_id: im.id, ano: year, situacao: 'pago', valor_total: 600 },
+      { imovel_id: other.id, ano: year, situacao: 'pago', valor_total: 350 },
+    ],
+  }));
   await page.evaluate(() => { window._simpleMonth = '2026-11'; window.goQuick('Dashboard'); });
   await page.locator('[data-portfolio-owner="second-owner"]').filter({ hasText: 'Carteira Beta' }).click();
   await expect(page.locator('.owner-current')).toContainText('Carteira Beta · 1 imóvel');
   await expect(page.locator('.simple-cards')).toContainText('690,00');
   await expect(page.locator('.simple-cards')).not.toContainText('3.800,00');
+  await expect(page.locator('#dashIptuReceivedCard .iptu-received-primary')).toContainText('350,00');
+  await expect(page.locator('.simple-cards .positive')).toContainText('200,00');
   await page.locator('[data-owner-report]').filter({ hasText: 'Relatório mensal' }).click();
   await expect(page.locator('#simpleReportMonth')).toHaveValue('2026-11');
   await expect(page.locator('.owner-current')).toContainText('Carteira Beta');
