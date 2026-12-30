@@ -123,7 +123,7 @@ describe('Nova identidade Matos com logo animada', () => {
     expectAssetAtLeast(html, 'theme-led.js', '15');
     expectAssetAtLeast(html, 'app1.js', '20261123-2');
     expect(html).toContain('/navigation-sidebar.js?v=2');
-    expect(html).toContain('/access-management.js?v=2');
+    expect(html).toContain('/access-management.js?v=3');
     expect(html).toContain('/monthly-report-pdf.js?v=5');
   });
 });
