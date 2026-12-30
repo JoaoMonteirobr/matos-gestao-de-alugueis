@@ -23,7 +23,7 @@ describe('Primeira ilha React da carteira Matos', () => {
     expect(bundle).not.toContain('React.createElement');
     expect(index).not.toContain('/portfolio-react.js');
     expect(fs.readFileSync(path.join(root, 'portfolio-ui.js'), 'utf8')).toContain('/portfolio-react.js?v=2');
-    expect(index).toContain('/simple-ui.js?v=40');
+    expect(index).toContain('/simple-ui.js?v=41');
     expect(index).toContain('/simple-ui.css?v=26');
     expect(list).toContain('portfolio-react.js');
     expect(pkg.dependencies.react).toBe('19.3.1');

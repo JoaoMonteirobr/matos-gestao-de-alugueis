@@ -471,7 +471,8 @@ test('menu final inclui repasse uma única vez após relatórios para todos os p
     const links = Array.from(menu.querySelectorAll('[data-page]')).map(el => el.dataset.page);
     return { links, operator: matosMenuForRole('admin', false), owner: matosMenuForRole('proprietario', false), consultation: matosMenuForRole('proprietario_consulta', false), tenant: matosMenuForRole('inquilino', false) };
   });
-  for (const links of [result.links, result.operator, result.owner, result.consultation]) {
+  expect(result.operator).toEqual(['Dashboard','Cadastros','Inquilinos','Contratos','Pagamentos','IPTU','Financeiro','Gastos','Relatórios','Alertas','Repasse à gestão']);
+  for (const links of [result.links, result.owner, result.consultation]) {
     expect(links.filter(x => x === 'Repasse à gestão')).toHaveLength(1);
     expect(links.indexOf('Repasse à gestão')).toBe(links.indexOf('Relatórios') + 1);
   }
@@ -798,4 +799,18 @@ test('carteiras separam painel, relatório, anexos e exportação na competênci
   await expect(page.locator('.proof-gallery-card')).toHaveCount(2);
   await expect(page.locator('.report-table .portfolio-owner-tag')).toHaveCount(2);
   expect(await page.locator('.owner-scope').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+});
+
+test('administrador operacional abre as consultas e não recebe ações do titular', async ({ page }) => {
+  await openAccount(page, 'admin');
+  for (const section of ['Contratos', 'IPTU', 'Financeiro', 'Gastos']) {
+    await page.evaluate(name => window.goQuick(name), section);
+    await expect(page.locator('.pagehead h1')).toHaveText(section);
+    await expect(page.locator('#content')).not.toContainText('Carregando');
+    await expect(page.locator('#content .notice.err')).toHaveCount(0);
+    await expect(page.locator('#newContract, #newrec, #gxNew, #gxEmptyNew, [data-contract-edit], [data-contract-delete]')).toHaveCount(0);
+  }
+  await page.evaluate(() => window.goQuick('Acessos'));
+  await expect(page.locator('.pagehead h1')).toHaveText('Dashboard');
+  await expect(page.locator('#accessList')).toHaveCount(0);
 });

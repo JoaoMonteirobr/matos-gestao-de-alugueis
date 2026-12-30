@@ -49,7 +49,7 @@ describe('conta principal e permissões por papel',()=>{
  it('operador mantém imóveis, inquilinos, pagamentos e relatórios, sem configurações',()=>{
   const menuFor = readRoleMenu(shell, menus);
   expect(menuFor('admin', false)).toEqual([
-    'Dashboard', 'Cadastros', 'Inquilinos', 'Pagamentos', 'Relatórios', 'Repasse à gestão', 'Alertas',
+    'Dashboard', 'Cadastros', 'Inquilinos', 'Contratos', 'Pagamentos', 'IPTU', 'Financeiro', 'Gastos', 'Relatórios', 'Alertas', 'Repasse à gestão',
   ]);
   expect(menuFor('admin', true)).toEqual(expect.arrayContaining(['Acessos', 'Configurações']));
   expect(shell).toContain("currentRole==='admin'");

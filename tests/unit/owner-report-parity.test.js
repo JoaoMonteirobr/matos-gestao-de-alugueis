@@ -126,6 +126,15 @@ describe('Paridade de painel e comprovantes privados', () => {
     expect(ui).toContain("currentRole==='admin'?");
     expect(ui).toContain('var manual=currentRole===\'admin\'?');
     expect(ui).toContain("if(currentRole!=='admin')return");
-    expect(read('app2.js')).toContain("if(currentRole==='admin')h+='<th>Ações</th>'");
+    const app = read('app2.js');
+    expect(app).toContain("if(canEditModule(page))h+='<th>Ações</th>'");
+    const canEdit = new Function('currentRole', 'matosIsSuperAdmin', 'page',
+      app.slice(app.indexOf('function canEditModule('), app.indexOf('async function modulePage(')) +
+      'return canEditModule(page);');
+    for (const screen of ['IPTU', 'Financeiro', 'Contratos', 'Inquilinos']) {
+      expect(canEdit('proprietario_consulta', false, screen)).toBe(false);
+      expect(canEdit('admin', false, screen)).toBe(screen === 'Inquilinos');
+      expect(canEdit('admin', true, screen)).toBe(true);
+    }
   });
 });

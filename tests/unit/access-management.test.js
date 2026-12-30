@@ -65,6 +65,27 @@ function createHarness(role='admin'){
 }
 
 describe('Gerenciamento de acessos — tela do administrador',()=>{
+ it('titular troca somente a senha operacional e não pode selecionar a si mesmo',async()=>{
+  const env=createHarness();
+  const doc=env.dom.window.document;
+  env.ctx.session.user={id:'principal'};
+  env.ctx.MatosMasterSecurity={validPassword:()=>true};
+  env.accounts.find(a=>a.user_id===adminUser).pode_redefinir_admin=true;
+  env.accounts.push({user_id:'principal',role:'admin',gerenciavel:false,pode_redefinir_admin:true});
+  await env.ctx.accesses();
+  expect(doc.querySelector('[data-access-password="principal"]')).toBeNull();
+  expect(doc.querySelector('[data-access-edit="'+adminUser+'"]')).toBeNull();
+  expect(doc.querySelector('[data-access-delete="'+adminUser+'"]')).toBeNull();
+  doc.querySelector('[data-access-password="'+adminUser+'"]').click();
+  const next=env.dom.window.crypto.randomUUID()+'X!';
+  doc.getElementById('accessResetInput').value=next;
+  await doc.getElementById('accessResetSave').onclick();
+  expect(env.requests).toHaveLength(1);
+  doc.getElementById('accessResetAgain').value=next;
+  await doc.getElementById('accessResetSave').onclick();
+  expect(env.requests.at(-1).body).toMatchObject({action:'reset_admin_password',user_id:adminUser});
+ });
+
  it('mostra criação, busca e ações individuais sem barra horizontal de tabela',async()=>{
   const env=createHarness();
   await env.ctx.accesses();
@@ -182,7 +203,7 @@ describe('Gerenciamento de acessos — tela do administrador',()=>{
   expect(backend).toContain("normalizedBrazilMobile(linked.data.telefone)");
   expect(backend).toContain("role === 'proprietario_consulta'");
   expect(backend).not.toContain('serviceRole:');
-  expect(index).toContain('/access-management.js?v=2');
+  expect(index).toContain('/access-management.js?v=3');
   expect(index).toContain('/access-management.css?v=1');
  });
 });

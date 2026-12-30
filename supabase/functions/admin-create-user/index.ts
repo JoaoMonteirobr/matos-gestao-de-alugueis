@@ -58,8 +58,12 @@ Deno.serve(async (req: Request) => {
     const action = String(body.action || 'create');
     const password = String(body.password || '');
 
-    // Contas administrativas nunca podem ser editadas, redefinidas ou excluídas
-    // por essa interface. Protege inclusive o administrador conectado.
+    // A troca de senha não dá permissão para editar ou excluir um administrador.
+    const passwordTargets = async () => {
+      const { data, error } = await admin.rpc('matos_admins_operacionais');
+      if (error || !Array.isArray(data)) throw new Error('password_targets_unavailable');
+      return new Set<string>(data.filter((id: string) => id !== authorization.user.id));
+    };
     const findManagedProfile = async (uid: unknown) => {
       if (!isUuid(uid) || uid === authorization.user.id) return null;
       const { data, error } = await admin.from('perfis')
@@ -83,16 +87,36 @@ Deno.serve(async (req: Request) => {
         if (!batch.data.nextPage || !batch.data.users?.length) break;
         if (page === 30) return json(req, { error: 'Limite de consulta atingido.' }, 503);
       }
+      const permitted = await passwordTargets();
       const items = (profileResult.data || []).map((profile) => {
         const authUser = authUsers.get(profile.user_id);
         return {
           ...profile,
           email: publicEmail(profile.role, authUser?.email),
           ultimo_login: authUser?.last_sign_in_at || null,
+          pode_redefinir_admin: profile.role === 'admin' && permitted.has(profile.user_id),
           gerenciavel: profile.role !== 'admin' && profile.user_id !== authorization.user.id,
         };
       });
       return json(req, { ok: true, items });
+    }
+
+    if (action === 'reset_admin_password') {
+      if (!isUuid(body.user_id) || !(await passwordTargets()).has(body.user_id)) {
+        return json(req, { error: 'Conta não encontrada ou protegida.' }, 403);
+      }
+      if (password.length < 12 || password.length > 128 || !/[A-Z]/.test(password) ||
+        !/[a-z]/.test(password) || !/[0-9]/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
+        return json(req, { error: 'Use de 12 a 128 caracteres, maiúscula, minúscula, número e símbolo.' }, 400);
+      }
+      const result = await admin.auth.admin.updateUserById(body.user_id, { password });
+      if (result.error || result.data.user?.id !== body.user_id) {
+        return json(req, { error: 'Não foi possível confirmar a troca de senha.' }, 400);
+      }
+      await auditAccess(admin, authorization.user.id, body.user_id, 'REDEFINIR_SENHA_ADMIN', {
+        role: 'admin',
+      });
+      return json(req, { ok: true, action });
     }
 
     if (action === 'reset_password') {

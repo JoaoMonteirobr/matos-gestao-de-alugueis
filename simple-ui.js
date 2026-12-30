@@ -1188,7 +1188,7 @@ load=async function(){
   if(settingsActive&&page===settingsActive&&matosIsSuperAdmin)return renderSettingsSection();
   if(page==='Dashboard')return simpleDash();
   if(page==='Cadastros'&&(currentRole==='admin'||currentRole==='proprietario_consulta'))return cadastrosPage();
-  if(page==='Contratos'&&(matosIsSuperAdmin||currentRole==='proprietario_consulta'))return contractsPage();
+  if(page==='Contratos'&&(currentRole==='admin'||currentRole==='proprietario_consulta'))return contractsPage();
   if(page==='Pagamentos')return paymentsPage();
   if(page==='Chamados')return callsPage();
   if(page==='Relatórios')return simpleReports();
